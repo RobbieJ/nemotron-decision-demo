@@ -7,6 +7,7 @@ Two ways to use it:
 - **Interactive web lab** in [`web/`](web/) — five scenarios, an input toggle, a 0.90 / 0.70 / 0.50 threshold, accuracy vs throughput, probability bars, and agent-action rules. A connection panel switches Simulated mode, NVIDIA’s hosted API, and a local DGX Spark NIM or vLLM server. No build step.
 - **Local proxy** — [`web_server.py`](web_server.py) serves that page and forwards `POST /api/systemone` to the URL you type, so the browser is not blocked by CORS.
 - **CLI** — [`demo.py`](demo.py) posts the same decisions to `POST /v1/systemone`. [`serve_vllm.sh`](serve_vllm.sh) starts the model under vLLM. `python3 demo.py --mock` needs no GPU.
+- **Docker** — [`Dockerfile`](Dockerfile) and [`docker-compose.yml`](docker-compose.yml) run the same page. [`k8s/manifest.yaml`](k8s/manifest.yaml) deploys it on Docker Desktop Kubernetes.
 
 The model does not write text. You send a **state** and named **questions**. It returns a probability for every option in one forward pass. Your code applies thresholds: allow, block, or escalate.
 
@@ -68,6 +69,60 @@ What you can change in the lab:
 | Accuracy / throughput | Accuracy omits `read_kwargs` (server default `state_sees_own_question`). Throughput sets `decision_attention_layout` to `state_sees_no_questions`. |
 
 The lab’s threshold selector is page policy. `demo.py` uses the fixed `policy` object on each scenario in `scenarios.json` instead.
+
+## Run with Docker or Docker Desktop Kubernetes
+
+The image is `python:3.12-slim`. That tag is published for both Apple Silicon (`arm64`) and `amd64`. Nothing is installed with pip. The process listens on `0.0.0.0:8080` inside the container so the published port is reachable, and it runs as uid `10001`.
+
+`POST /api/systemone` forwards to whatever URL you type in the connection panel. `https://integrate.api.nvidia.com` works as long as the container can open outbound HTTPS. A vLLM or NIM server on another machine is `http://<spark-host-or-ip>:8000`. A server on the machine running Docker is `http://host.docker.internal:8000` (the Compose file adds that name on Linux as well as on Docker Desktop).
+
+### Docker
+
+```bash
+docker build -t nemotron-decision-demo:latest .
+docker run --rm -p 8080:8080 nemotron-decision-demo:latest
+```
+
+Open http://localhost:8080 .
+
+To reach a server on the Mac or Linux host from that container, add the host name:
+
+```bash
+docker run --rm -p 8080:8080 --add-host host.docker.internal:host-gateway nemotron-decision-demo:latest
+```
+
+### Docker Compose
+
+```bash
+docker compose up --build
+```
+
+That publishes `8080:8080` and sets `host.docker.internal`. Stop it with Ctrl-C, or `docker compose down`.
+
+### Docker Desktop Kubernetes
+
+Build the image locally first. `imagePullPolicy: IfNotPresent` lets the cluster use that image without a registry. Docker Desktop’s Kubernetes uses the same Docker images.
+
+```bash
+docker build -t nemotron-decision-demo:latest .
+kubectl apply -f k8s/
+```
+
+The Service is a `LoadBalancer` on port 8080. Docker Desktop maps that to http://localhost:8080 .
+
+After you rebuild the image, restart the pod so it picks up the new build:
+
+```bash
+kubectl rollout restart deployment/nemotron-decision-demo
+```
+
+Remove it with:
+
+```bash
+kubectl delete -f k8s/
+```
+
+From a pod, a model server on the host is still `http://host.docker.internal:8000`. Docker Desktop resolves that name. A DGX Spark on the LAN is `http://<spark-host-or-ip>:8000`.
 
 ## CLI demo
 
@@ -262,6 +317,9 @@ NVIDIA’s card says the model can feed into guardrails but does not replace ded
 | `demo.py` | Runs `scenarios.json` against `/v1/systemone` and prints a policy decision. |
 | `scenarios.json` | Five requests plus simulated `mock_answers` for `--mock`. |
 | `serve_vllm.sh` | vLLM Docker command from the model card, with the options above. |
+| `Dockerfile` | Image for the lab and proxy. Listens on `0.0.0.0:8080` as uid 10001. |
+| `docker-compose.yml` | `docker compose up --build`, with `host.docker.internal`. |
+| `k8s/manifest.yaml` | Deployment and LoadBalancer Service for Docker Desktop Kubernetes. |
 
 ## Make it yours
 
