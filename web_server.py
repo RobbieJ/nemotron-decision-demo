@@ -63,6 +63,17 @@ def resolve_systemone(raw):
 
 
 def _content_type(path):
+    ext = Path(path).suffix.lower()
+    explicit = {
+        ".html": "text/html; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".js": "text/javascript; charset=utf-8",
+        ".svg": "image/svg+xml",
+        ".json": "application/json; charset=utf-8",
+        ".txt": "text/plain; charset=utf-8",
+    }
+    if ext in explicit:
+        return explicit[ext]
     guessed, _ = mimetypes.guess_type(str(path))
     return guessed or "application/octet-stream"
 
@@ -104,10 +115,19 @@ class Handler(BaseHTTPRequestHandler):
             for key, value in extra:
                 self.send_header(key, value)
         self.end_headers()
+        if getattr(self, "_head_only", False):
+            return
         self.wfile.write(data)
 
     def _json(self, code, payload):
-        self._send(code, json.dumps(payload), "application/json")
+        self._send(code, json.dumps(payload), "application/json; charset=utf-8")
+
+    def do_HEAD(self):
+        self._head_only = True
+        try:
+            self.do_GET()
+        finally:
+            self._head_only = False
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
