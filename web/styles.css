@@ -92,7 +92,7 @@ h2 { font-size: clamp(1.45rem, 2vw, 1.85rem); }
 
 h3 { font-size: 1.05rem; }
 
-.lede { margin: 8px 0 0; max-width: 46rem; color: var(--muted); font-size: 15px; }
+.lede { margin: 8px 0 0; color: var(--muted); font-size: 15px; }
 
 .header-pill {
   flex: none;
@@ -144,7 +144,7 @@ section { padding: 28px 0 4px; scroll-margin-top: 76px; }
 
 [hidden] { display: none !important; }
 
-p { max-width: 72ch; }
+p { max-width: none; }
 
 .muted, .hint { color: var(--muted); }
 
