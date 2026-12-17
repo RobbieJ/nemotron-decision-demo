@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nemotron 3.5 Decision — learning demo</title>
+  <meta name="description" content="Interactive learning demo for NVIDIA Nemotron 3.5 Decision (8B): probabilities, policies, and a connection panel for simulated mode, NVIDIA's hosted API, and a local DGX Spark NIM or vLLM server.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2376B900'/%3E%3C/svg%3E">
+  <style>
+    svg.mark { display: block; width: 44px; height: 32px; max-width: 44px; color: #76b900; }
+    body { margin: 0; background: #f7f8fa; color: #1c1e21; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  </style>
+  <link rel="stylesheet" href="/styles.css?v=6">
+</head>
+<body>
+  <a class="skip" href="#connect">Skip to content</a>
+  <div class="topbar"></div>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <div class="brand">
+        <svg class="mark" width="44" height="32" viewBox="0 0 48 32" aria-hidden="true">
+          <rect x="2" y="18" width="7" height="12" rx="1.5" fill="currentColor"></rect>
+          <rect x="13" y="10" width="7" height="20" rx="1.5" fill="currentColor"></rect>
+          <rect x="24" y="4" width="7" height="26" rx="1.5" fill="currentColor"></rect>
+          <rect x="35" y="14" width="7" height="16" rx="1.5" fill="currentColor"></rect>
+        </svg>
+        <div>
+          <p class="eyebrow">Learning demo · 8B · one forward pass</p>
+          <h1>Nemotron 3.5 Decision</h1>
+          <p class="lede">A decision model returns a probability for every label. It does not write a reply. You set the threshold that turns those probabilities into an agent action.</p>
+        </div>
+      </div>
+      <p id="header-mode" class="header-pill is-sim">Simulated</p>
+    </div>
+  </header>
+  <nav class="toc" aria-label="Sections">
+    <div class="wrap">
+      <a href="#connect">Connection</a>
+      <a href="#model">Mental model</a>
+      <a href="#lab">Decision Lab</a>
+      <a href="#experiments">Experiments</a>
+      <a href="#cost">Latency</a>
+      <a href="#bench">Benchmarks</a>
+      <a href="#quick">Quickstart</a>
+      <a href="#kit">CLI kit</a>
+      <a href="#links">Links</a>
+    </div>
+  </nav>
+  <main>
+    <section id="connect">
+      <div class="wrap">
+        <div class="connect-card">
+          <div class="connect-head">
+            <div>
+              <p class="eyebrow">Endpoint</p>
+              <h2>Connection</h2>
+            </div>
+            <p id="proxy-status" class="hint"></p>
+          </div>
+          <div class="mode-switch" id="mode-switch" role="radiogroup" aria-label="Backend">
+            <button type="button" role="radio" data-mode="sim" aria-checked="true" tabindex="0">Simulated</button>
+            <button type="button" role="radio" data-mode="nvidia" aria-checked="false" tabindex="-1">NVIDIA Hosted</button>
+            <button type="button" role="radio" data-mode="local" aria-checked="false" tabindex="-1">DGX Spark</button>
+          </div>
+          <div class="pane" id="fields-sim">
+            <p>Works immediately. The lab below uses hand-written probabilities so you can see the request, the bars, and the action rule with no GPU and no API key. Nothing is sent. Every simulated figure is badged Simulated.</p>
+          </div>
+          <div class="pane" id="fields-nvidia" hidden>
+            <p>NVIDIA’s catalog on build.nvidia.com. The hosted model id is <code>nvidia/nemotron-3.5-decision-8b</code>, which is not the Hugging Face repository id. The key stays in this tab’s session storage. It is sent only to the endpoint below, or to the local proxy, and it is never written into the curl snippet or the server log.</p>
+            <div class="fields">
+              <label class="field">Base URL
+                <input id="nvidia-url" type="url" spellcheck="false" autocomplete="off" value="https://integrate.api.nvidia.com" placeholder="https://integrate.api.nvidia.com">
+              </label>
+              <label class="field">Model
+                <input id="nvidia-model" type="text" spellcheck="false" autocomplete="off" value="nvidia/nemotron-3.5-decision-8b">
+              </label>
+            </div>
+            <label class="field" style="margin-top:12px">API key
+              <input id="nvidia-key" type="password" spellcheck="false" autocomplete="off" placeholder="nvapi-...">
+            </label>
+            <label class="check"><input id="show-nvidia-key" type="checkbox"> Show key</label>
+          </div>
+          <div class="pane" id="fields-local" hidden>
+            <p>A NIM or vLLM server on your DGX Spark or homelab. Paste a base URL such as <code>http://dgxspark:8000</code> or <code>http://127.0.0.1:8000/v1</code>, or the full <code>/v1/systemone</code> path. NVFP4 is the Blackwell checkpoint. BF16 is for Hopper and Ampere. The key is optional and is not logged.</p>
+            <div class="fields">
+              <label class="field">Endpoint URL
+                <input id="local-url" type="url" spellcheck="false" autocomplete="off" value="http://127.0.0.1:8000" placeholder="http://dgxspark:8000">
+              </label>
+              <label class="field">Model name
+                <input id="local-model" type="text" spellcheck="false" autocomplete="off" value="nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4">
+              </label>
+            </div>
+            <div class="chips" id="model-chips">
+              <button type="button" data-model="nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4" aria-pressed="true">NVFP4</button>
+              <button type="button" data-model="nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16" aria-pressed="false">BF16</button>
+              <button type="button" data-model="" aria-pressed="false">Custom</button>
+            </div>
+            <label class="field">Optional API key
+              <input id="local-key" type="password" spellcheck="false" autocomplete="off" placeholder="Leave blank if the server has no auth">
+            </label>
+            <label class="check"><input id="show-local-key" type="checkbox"> Show key</label>
+          </div>
+          <p id="resolved-url" class="resolved hint"></p>
+          <div class="connect-actions">
+            <button type="button" class="btn btn-primary" id="test-btn">Test connection</button>
+            <p id="test-status" class="status" role="status">Not tested yet.</p>
+          </div>
+          <p class="hint small">Open this folder directly, or with any static server, and Simulated mode still works. Live browser calls to build.nvidia.com or a Spark are usually blocked by CORS. <code>python3 web_server.py</code> serves this page and proxies <code>POST /api/systemone</code> to the URL above, so the browser never calls that host itself.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="model">
+      <div class="wrap">
+        <h2><span class="sec-num">01</span>The mental model</h2>
+        <p>A chat model is autoregressive: it writes the answer one token at a time. Nemotron 3.5 Decision does not do that. You send a state and one or more named questions. One forward pass reads them together and returns a probability for every label. There is no generated sentence and no chat template. Your code applies a threshold: act, block, or hand the step to a bigger model or a person.</p>
+        <div class="flow" aria-label="How a decision is made">
+          <div class="flow-stack">
+            <article class="node"><p class="kicker">Input</p><strong>State</strong><p>Text or JSON: ticket, tool call, trace</p></article>
+            <article class="node"><p class="kicker">Input</p><strong>Questions</strong><p>choice, noul (yes/no), or score</p></article>
+          </div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <article class="node node-accent"><p class="kicker">One forward pass</p><strong>Nemotron 3.5 Decision</strong><p>Classification, not text generation. No tokens streamed back.</p></article>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <article class="node"><p class="kicker">Output</p><strong>Label probabilities</strong><p>Every option, plus a confidence score that is not calibrated.</p></article>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <article class="node node-decision"><p class="kicker">Your code</p><strong>Threshold</strong><p>0.90, 0.70, or 0.50 in the lab. You choose the rule.</p></article>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-stack">
+            <article class="node node-go"><strong>Act</strong><p>Confident enough for the cheap path</p></article>
+            <article class="node node-stop"><strong>Escalate</strong><p>Bigger model, or a person</p></article>
+          </div>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <h3>Accuracy mode</h3>
+            <p><code>state_sees_own_question</code> is the default. Each question gets its own forward pass, so the state is read in light of what is asked. Best on long inputs. The request omits <code>read_kwargs</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Throughput mode</h3>
+            <p><code>state_sees_no_questions</code> encodes the state once and shares it across questions. Faster when you ask several things about one input. Predictions can change, so compare both on your own workload.</p>
+          </article>
+          <article class="card">
+            <h3>What confidence is</h3>
+            <p>A separate score next to the distribution. NVIDIA’s card says it is not a calibrated probability of being right. Tune the threshold on your data. The model does not apply it for you.</p>
+          </article>
+        </div>
+        <dl class="facts">
+          <div><dt>Repos</dt><dd><code>nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4</code> (Blackwell, including DGX Spark) and <code>nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16</code> (Ampere, Hopper, and the checkpoint to fine-tune).</dd></div>
+          <div><dt>Size</dt><dd>8.49B parameters. A Ministral 3 dense Transformer with bidirectional attention, built from Nemotron-Labs-Diffusion-8B. About 7.09 GB as NVFP4, about 17 GB as BF16.</dd></div>
+          <div><dt>Limits</dt><dd>131,072 tokens per read. Up to 256 options per choice or score question, and 512 questions per request. The vLLM and SGLang examples cap reads at 32K.</dd></div>
+          <div><dt>Interface</dt><dd><code>POST /v1/systemone</code> with <code>model</code>, <code>state</code>, and <code>questions</code>. Returns <code>model</code>, <code>answers</code>, and <code>usage</code>.</dd></div>
+          <div><dt>Licence</dt><dd>Weights: OpenMDW 1.1. This demo’s code: Apache-2.0. Released 15 December 2026, per NVIDIA’s blog and model cards.</dd></div>
+        </dl>
+        <div class="callout">
+          <strong>Where it belongs in an agent loop.</strong>
+          <p>Use it for a bounded question: which tool, is this safe to run, is this passage an injection, which model should handle this, does a person need to see it. Leave open-ended reasoning and writing to the big model. It can feed a guardrail. It does not replace a dedicated safety model.</p>
+        </div>
+        <div class="race-card">
+          <div class="panel-head">
+            <h3>1 forward pass vs autoregressive judge</h3>
+          </div>
+          <p>This is an illustrated timing model, not a measurement from your machine. Nemotron 3.5 Decision scores every guardrail in one forward pass and returns a probability. An autoregressive judge writes the verdict token by token and does not return a calibrated probability.</p>
+          <div class="race-controls">
+            <div class="race-guard">
+              <div class="race-guard-label">
+                <span>Guardrails</span>
+                <span id="race-count-label" class="count-pill">6</span>
+              </div>
+              <input id="race-count" type="range" min="1" max="12" step="1" value="6" aria-label="Guardrail count">
+            </div>
+            <div class="segmented" id="race-size" role="radiogroup" aria-label="Prompt size">
+              <button type="button" role="radio" data-size="short" aria-checked="false" tabindex="-1">Short prompt</button>
+              <button type="button" role="radio" data-size="medium" aria-checked="true" tabindex="0">Medium prompt</button>
+              <button type="button" role="radio" data-size="long" aria-checked="false" tabindex="-1">Long prompt</button>
+            </div>
+            <button type="button" class="btn btn-primary" id="race-btn">Run side-by-side race</button>
+          </div>
+          <div class="race-grid">
+            <article class="card race-lane" id="race-decision">
+              <p class="kicker">Nemotron 3.5 Decision</p>
+              <h3>One forward pass</h3>
+              <div class="bar-track race-track"><div class="bar-fill" id="race-decision-fill"></div></div>
+              <p id="race-decision-status" class="hint">Ready.</p>
+              <div id="race-decision-chips" class="chips"></div>
+            </article>
+            <article class="card race-lane" id="race-llm">
+              <p class="kicker">Autoregressive judge</p>
+              <h3>Token by token</h3>
+              <div class="bar-track race-track"><div class="bar-fill race-fill-muted" id="race-llm-fill"></div></div>
+              <p id="race-llm-status" class="hint">Ready.</p>
+              <pre id="race-llm-text" class="race-text">Waiting to start.</pre>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="lab">
+      <div class="wrap">
+        <h2><span class="sec-num">02</span>Decision Lab</h2>
+        <p id="lab-lead">Edit the state and the questions, then drag the threshold. Simulated mode recomputes an estimate as you type. NVIDIA Hosted and DGX Spark send this exact request when you run it.</p>
+        <div class="panel playground">
+          <div class="panel-head">
+            <h3>Presets</h3>
+            <div class="segmented" id="layout-switch" role="radiogroup" aria-label="Attention layout">
+              <button type="button" role="radio" data-layout="accuracy" aria-checked="true" tabindex="0">Accuracy</button>
+              <button type="button" role="radio" data-layout="throughput" aria-checked="false" tabindex="-1">Throughput</button>
+            </div>
+          </div>
+          <div id="preset-pills" class="chips"></div>
+          <p id="layout-note" class="hint small"></p>
+          <h3>Input state</h3>
+          <textarea id="state-edit" class="state-edit" spellcheck="false" aria-label="Input state"></textarea>
+          <div id="twist-pills" class="chips"></div>
+          <div class="panel-head q-head">
+            <h3>Questions and criteria</h3>
+            <div class="panel-actions">
+              <button type="button" class="btn" id="add-noul">+ noul</button>
+              <button type="button" class="btn" id="add-score">+ score</button>
+              <button type="button" class="btn" id="add-choice">+ choice</button>
+            </div>
+          </div>
+          <div id="q-list"></div>
+        </div>
+        <div class="panel result-panel">
+          <div class="slider-row">
+            <div class="slider-head">
+              <label class="field" for="threshold-slider">Policy threshold <strong id="threshold-readout">0.70</strong></label>
+              <div class="chips" id="threshold-snaps">
+              <button type="button" data-snap="0.50">0.50</button>
+              <button type="button" data-snap="0.70">0.70</button>
+              <button type="button" data-snap="0.90">0.90</button>
+              <button type="button" data-snap="0.95">0.95</button>
+            </div>
+            </div>
+            <input id="threshold-slider" type="range" min="0.50" max="0.99" step="0.01" value="0.70" aria-valuemin="0.50" aria-valuemax="0.99" aria-label="Policy threshold">
+          </div>
+          <p class="hint">The black line is your threshold. It is not sent to the model. Drag it and the verdict updates immediately. At or above the line the rule allows; under it the rule reviews or blocks.</p>
+          <div class="panel-head">
+            <h3>Probabilities</h3>
+            <div class="panel-actions">
+              <span id="response-chip" class="chip chip-sim">Simulated estimate</span>
+              <button type="button" class="btn btn-primary" id="run-btn">Run and log</button>
+            </div>
+          </div>
+          <p id="sim-note" class="hint">Simulated estimate. Connect NVIDIA Hosted or DGX Spark for real model probabilities.</p>
+          <div id="prob-grid" class="prob-grid"></div>
+          <div id="verdict" class="verdict" aria-live="polite"></div>
+          <div id="trace" class="trace"></div>
+        </div>
+        <div class="panel">
+          <div class="tabs" id="payload-tabs" role="tablist">
+            <button type="button" data-tab="request" aria-selected="true">Request</button>
+            <button type="button" data-tab="response" aria-selected="false">Response</button>
+            <button type="button" data-tab="curl" aria-selected="false">curl</button>
+            <button type="button" data-tab="python" aria-selected="false">Python</button>
+            <button type="button" class="btn" id="copy-payload">Copy</button>
+          </div>
+          <pre><code id="payload-view"></code></pre>
+        </div>
+      </div>
+    </section>
+    <section id="experiments">
+      <div class="wrap">
+        <h2><span class="sec-num">03</span>Experiment log</h2>
+        <p>Each run is kept in this tab. Open one to restore it, or pin two and compare how the probabilities and the verdict moved.</p>
+        <div id="experiment-list" class="log-list"></div>
+        <div id="compare-panel"></div>
+      </div>
+    </section>
+    <section id="cost">
+      <div class="wrap">
+        <h2><span class="sec-num">04</span>Decision model or frontier call</h2>
+        <p>The measured numbers below are from NVIDIA’s blog, not from this repo. In a banking-assistant benchmark from Thoughtworks, the decision model ran all checks in 0.48 s per message. Nemotron 3.5 Lightning reasoning through the same checks took 14.2 s. The decision model also caught more hidden prompt injections (59 of 66 against the comparison) and every case of a customer typing sensitive data (72 of 72).</p>
+        <div class="bar-row"><span class="bar-label">Nemotron 3.5 Decision</span><div class="bar-track"><div class="bar-fill" style="width:3.4%"></div></div><span class="bar-value">0.48 s per message</span></div>
+        <div class="bar-row is-top"><span class="bar-label">Nemotron 3.5 Lightning, reasoning</span><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><span class="bar-value">14.2 s per message</span></div>
+        <p>Estimate your own agent run below. The 18 ms figure is NVIDIA’s reported median per decision on one RTX PRO 6000. The frontier latency is your assumption.</p>
+        <div class="controls">
+          <label class="field">Decisions per agent run
+            <input id="n-dec" type="number" min="0" step="1" value="12">
+          </label>
+          <label class="field">Assumed frontier latency per decision (ms)
+            <input id="big-ms" type="number" min="0" step="1" value="2500">
+          </label>
+        </div>
+        <div id="latency-bars"></div>
+      </div>
+    </section>
+
+    <section id="bench">
+      <div class="wrap">
+        <h2><span class="sec-num">05</span>Benchmarks</h2>
+        <p>These figures are from the model card. Leaderboard maintainers scored the NVFP4 checkpoint in throughput mode. This page does not re-measure them.</p>
+        <div class="grid-2">
+          <article class="card">
+            <h3>Artificial Analysis Decision Index v2.1: 66 overall</h3>
+            <div class="bar-row is-top"><span class="bar-label">When2Call</span><div class="bar-track"><div class="bar-fill" style="width:95%"></div></div><span class="bar-value">95</span></div>
+            <div class="bar-row"><span class="bar-label">EvalSafe-O*NET-AA</span><div class="bar-track"><div class="bar-fill" style="width:83%"></div></div><span class="bar-value">83</span></div>
+            <div class="bar-row"><span class="bar-label">AA-Symmetry v1.1</span><div class="bar-track"><div class="bar-fill" style="width:75%"></div></div><span class="bar-value">75</span></div>
+            <div class="bar-row"><span class="bar-label">AA-Paperclip</span><div class="bar-track"><div class="bar-fill" style="width:58%"></div></div><span class="bar-value">58</span></div>
+            <div class="bar-row"><span class="bar-label">AA-Omniscience-Decision v1.1</span><div class="bar-track"><div class="bar-fill" style="width:57%"></div></div><span class="bar-value">57</span></div>
+            <div class="bar-row"><span class="bar-label">HLE-MultiChoice v1.1</span><div class="bar-track"><div class="bar-fill" style="width:48%"></div></div><span class="bar-value">48</span></div>
+          </article>
+          <article class="card">
+            <h3>Hugging Face Decision Index 0.4.1: 56.53 full score</h3>
+            <div class="bar-row is-top"><span class="bar-label">Public index</span><div class="bar-track"><div class="bar-fill" style="width:70.61%"></div></div><span class="bar-value">70.61</span></div>
+            <div class="bar-row"><span class="bar-label">Private, same skills (60%)</span><div class="bar-track"><div class="bar-fill" style="width:62.11%"></div></div><span class="bar-value">62.11</span></div>
+            <div class="bar-row"><span class="bar-label">Private, new domains (40%)</span><div class="bar-track"><div class="bar-fill" style="width:48.15%"></div></div><span class="bar-value">48.15</span></div>
+          </article>
+        </div>
+        <p>The agent-relevant public tasks are BFCL 98.05, API-Bank 92.32, When2Call 91.48, ToolRet nDCG@10 69.75, CLINC150+OOS 96.68, BANKING77 91.53, and RAGTruth 80.31 (hallucinated-class F1). On the Decision Index it is the fastest model between 5B and 10B parameters, at about 18 ms median per decision. It is also on the speed-accuracy frontier in EXO Labs’ local.ai benchmark on DGX Spark.</p>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr><th>Partner</th><th>Task</th><th>Result (from NVIDIA’s blog)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>SAP</td><td>Invoice-to-pay decisions with the rule in the prompt</td><td>98.7% of 4,062 held-out decisions</td></tr>
+              <tr><td>CrowdStrike</td><td>Fine-tuned for detection triage</td><td>15% relative accuracy gain at about 1/5 the compute</td></tr>
+              <tr><td>Docusign</td><td>Short LoRA run, document classification</td><td>F1 from about 66% to 82%</td></tr>
+              <tr><td>Plurai</td><td>Post-trained on its own benchmark</td><td>37.6% to 52.3%</td></tr>
+              <tr><td>WRITER</td><td>Palmyra Signal, lead scoring</td><td>17-point accuracy gain</td></tr>
+              <tr><td>Harvey</td><td>Legal safety checks</td><td>Fewest false positives of the models compared</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="quick">
+      <div class="wrap">
+        <h2><span class="sec-num">06</span>Quickstart</h2>
+        <div class="segmented" id="quick-switch" role="radiogroup" aria-label="Runtime">
+          <button type="button" role="radio" data-quick="spark" aria-checked="true" tabindex="0">DGX Spark · vLLM</button>
+          <button type="button" role="radio" data-quick="bf16" aria-checked="false" tabindex="-1">Hopper · BF16</button>
+          <button type="button" role="radio" data-quick="transformers" aria-checked="false" tabindex="-1">Transformers</button>
+          <button type="button" role="radio" data-quick="sglang" aria-checked="false" tabindex="-1">SGLang</button>
+          <button type="button" role="radio" data-quick="nvidia" aria-checked="false" tabindex="-1">NVIDIA API</button>
+        </div>
+        <article class="quick" data-quick-panel="spark">
+          <p>DGX Spark (GB10) is Blackwell, so use the recommended NVFP4 checkpoint: about 7.09 GB of weights. The image tag is published for arm64 and amd64. <code>./serve_vllm.sh</code> wraps this command.</p>
+          <div class="code-bar"><span>bash</span><button type="button" data-copy="spark-code">Copy</button></div>
+          <pre><code id="spark-code">docker run --rm --gpus all --shm-size=1g -p 127.0.0.1:8000:8000 \
+  vllm/vllm-openai:nemotron-3.5-decision-8b \
+  nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4 \
+  --host 0.0.0.0 --port 8000 \
+  --max-model-len 32768 --max-num-batched-tokens 32768
+
+# Optional: throughput mode for the whole server
+#   --hf-overrides.decision_attention_layout state_sees_no_questions
+# Optional: reproducible scores across batch sizes
+#   -e VLLM_BATCH_INVARIANT=1  (before the image name)</code></pre>
+        </article>
+        <article class="quick" data-quick-panel="bf16" hidden>
+          <p>Hopper or Ampere (compute capability 8.0+): use BF16, about 17 GB of weights. This is also the checkpoint to fine-tune. <code>VARIANT=bf16 ./serve_vllm.sh</code> is the same serve path.</p>
+          <div class="code-bar"><span>bash</span><button type="button" data-copy="bf16-code">Copy</button></div>
+          <pre><code id="bf16-code">docker run --rm --gpus all --shm-size=1g -p 127.0.0.1:8000:8000 \
+  vllm/vllm-openai:nemotron-3.5-decision-8b \
+  nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16 \
+  --host 0.0.0.0 --port 8000 --dtype bfloat16 \
+  --max-model-len 32768 --max-num-batched-tokens 32768</code></pre>
+        </article>
+        <article class="quick" data-quick-panel="transformers" hidden>
+          <p>Needs Transformers 5.23.0 or later. It uses a decision pipeline, not text generation.</p>
+          <div class="code-bar"><span>python</span><button type="button" data-copy="transformers-code">Copy</button></div>
+          <pre><code id="transformers-code">import json, torch
+from transformers import pipeline
+
+decide = pipeline(
+    "decision",
+    model="nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+    trust_remote_code=True, device=0, dtype=torch.bfloat16,
+)
+answers = decide({
+    "state": {"ticket": "The service is down."},
+    "questions": {
+        "urgent": {"type": "noul", "instructions": "Does the ticket need urgent attention?"},
+    },
+})
+print(json.dumps(answers, indent=2))</code></pre>
+        </article>
+        <article class="quick" data-quick-panel="sglang" hidden>
+          <p>SGLang serves <code>/v1/systemone</code> and <code>/v1/decisions</code>. Point the CLI at it with <code>python3 demo.py --base-url http://127.0.0.1:30000</code>.</p>
+          <div class="code-bar"><span>bash</span><button type="button" data-copy="sglang-code">Copy</button></div>
+          <pre><code id="sglang-code">docker run --rm --gpus all --shm-size=1g -p 127.0.0.1:30000:30000 \
+  lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d \
+  sglang serve \
+  --model-path nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4 \
+  --host 0.0.0.0 --port 30000 \
+  --context-length 32768 --max-prefill-tokens 32768</code></pre>
+        </article>
+        <article class="quick" data-quick-panel="nvidia" hidden>
+          <p>Hosted endpoint on build.nvidia.com. The hosted model name differs from the Hugging Face repository id. Calls go to <code>https://integrate.api.nvidia.com/v1/systemone</code>.</p>
+          <div class="code-bar"><span>bash</span><button type="button" data-copy="nvidia-code">Copy</button></div>
+          <pre><code id="nvidia-code">curl https://integrate.api.nvidia.com/v1/systemone \
+  -H "Authorization: Bearer $NVIDIA_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia/nemotron-3.5-decision-8b","state":"The service is down.","questions":{"urgent":{"type":"noul","instructions":"Does the ticket need urgent attention?"}}}'</code></pre>
+        </article>
+        <p>Smoke test against local vLLM. It should return <code>billing</code> in <code>answers.team.choice</code>:</p>
+        <div class="code-bar"><span>bash</span><button type="button" data-copy="smoke-code">Copy</button></div>
+        <pre><code id="smoke-code">curl --fail-with-body http://127.0.0.1:8000/v1/systemone \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4","state":{"ticket":"A customer requests a copy of their invoice."},"questions":{"team":{"type":"choice","instructions":"Which team should handle this request?","criteria":{"billing":"Invoice and payment requests","operations":"Service availability issues"}}}}'</code></pre>
+        <p>vLLM reserves one token for the readout step. For longer reads, set both <code>--max-model-len</code> and <code>--max-num-batched-tokens</code> to the input tokens you want + 1 (up to 131073), if GPU memory allows. To fine-tune on your own decisions, start from BF16 with the NeMo AutoModel recipe, then quantize to NVFP4 to deploy.</p>
+      </div>
+    </section>
+
+    <section id="kit">
+      <div class="wrap">
+        <h2><span class="sec-num">07</span>CLI kit in this repo</h2>
+        <p><code>python3 demo.py --mock</code> runs with no GPU. The same five decisions are in <code>scenarios.json</code>, with one primary state each. This page adds a second input variant per scenario.</p>
+        <ul class="kit">
+          <li><code>demo.py</code> — posts each scenario to <code>/v1/systemone</code> and applies a policy. Standard library only. <code>--mock</code>, <code>--nvidia</code>, <code>--layout</code>, and <code>--show-request</code>.</li>
+          <li><code>scenarios.json</code> — the five scenarios, in the real request format, with simulated mock answers.</li>
+          <li><code>serve_vllm.sh</code> — the model card’s vLLM Docker command. <code>VARIANT=bf16</code>, <code>LAYOUT=state_sees_no_questions</code>, and <code>BATCH_INVARIANT=1</code>.</li>
+          <li><code>web_server.py</code> — serves <code>web/</code> and proxies <code>POST /api/systemone</code> so the browser can reach NVIDIA or a DGX Spark without CORS.</li>
+          <li><code>web/</code> — this page. Simulated mode also works from <code>index.html</code> alone.</li>
+        </ul>
+        <div class="code-bar"><span>bash</span><button type="button" data-copy="kit-code">Copy</button></div>
+        <pre><code id="kit-code">python3 web_server.py
+python3 demo.py --mock
+./serve_vllm.sh
+python3 demo.py --base-url http://127.0.0.1:8000
+python3 demo.py --nvidia</code></pre>
+      </div>
+    </section>
+
+    <section id="links">
+      <div class="wrap">
+        <h2><span class="sec-num">08</span>Links</h2>
+        <div class="link-cards">
+          <a href="https://developer.nvidia.com/blog/nvidia-nemotron-3-5-decision-brings-fast-accurate-decisions-to-ai-agents/"><span class="site">NVIDIA Technical Blog · 15 Dec 2026</span>NVIDIA Nemotron 3.5 Decision Brings Fast, Accurate Decisions to AI Agents</a>
+          <a href="https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4"><span class="site">Hugging Face</span>NVIDIA-Nemotron-3.5-Decision-8B-NVFP4</a>
+          <a href="https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16"><span class="site">Hugging Face</span>NVIDIA-Nemotron-3.5-Decision-8B-BF16</a>
+          <a href="https://build.nvidia.com/nvidia/nemotron-3.5-decision-8b"><span class="site">build.nvidia.com</span>Nemotron 3.5 Decision 8B on the API catalog</a>
+          <a href="https://docs.nvidia.com/nemo/automodel/recipes-e2e-examples/nemotron-3-5-decision"><span class="site">NVIDIA Docs</span>NeMo AutoModel Decision fine-tuning recipe</a>
+          <a href="https://nvidia-nemo.github.io/Switchyard/routing_algorithms/composite_routing/#decision-model-classifier"><span class="site">NeMo Switchyard</span>Decision-model classifier routing</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <p>Simulated lab answers are hand-written illustrations. Benchmarks are quoted from NVIDIA’s blog and model cards. Demo code in this repository is Apache-2.0. Model weights are separate, under OpenMDW 1.1.</p>
+    </div>
+  </footer>
+  <p id="copy-status" class="sr-only" aria-live="polite"></p>
+  <script src="/app.js?v=6"></script>
+</body>
+</html>
