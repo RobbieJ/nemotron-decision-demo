@@ -10,7 +10,7 @@
     svg.mark { display: block; width: 44px; height: 32px; max-width: 44px; color: #76b900; }
     body { margin: 0; background: #f7f8fa; color: #1c1e21; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   </style>
-  <link rel="stylesheet" href="/styles.css?v=4">
+  <link rel="stylesheet" href="/styles.css?v=5">
 </head>
 <body>
   <a class="skip" href="#connect">Skip to content</a>
@@ -38,6 +38,7 @@
       <a href="#connect">Connection</a>
       <a href="#model">Mental model</a>
       <a href="#lab">Decision Lab</a>
+      <a href="#experiments">Experiments</a>
       <a href="#cost">Latency</a>
       <a href="#bench">Benchmarks</a>
       <a href="#quick">Quickstart</a>
@@ -155,74 +156,117 @@
           <strong>Where it belongs in an agent loop.</strong>
           <p>Use it for a bounded question: which tool, is this safe to run, is this passage an injection, which model should handle this, does a person need to see it. Leave open-ended reasoning and writing to the big model. It can feed a guardrail. It does not replace a dedicated safety model.</p>
         </div>
+        <div class="race-card">
+          <div class="panel-head">
+            <h3>1 forward pass vs autoregressive judge</h3>
+          </div>
+          <p>This is an illustrated timing model, not a measurement from your machine. Nemotron 3.5 Decision scores every guardrail in one forward pass and returns a probability. An autoregressive judge writes the verdict token by token and does not return a calibrated probability.</p>
+          <div class="race-controls">
+            <label class="field">Guardrails
+              <input id="race-count" type="range" min="1" max="12" step="1" value="6">
+            </label>
+            <div class="segmented" id="race-size" role="radiogroup" aria-label="Prompt size">
+              <button type="button" role="radio" data-size="short" aria-checked="false" tabindex="-1">Short prompt</button>
+              <button type="button" role="radio" data-size="medium" aria-checked="true" tabindex="0">Medium prompt</button>
+              <button type="button" role="radio" data-size="long" aria-checked="false" tabindex="-1">Long prompt</button>
+            </div>
+            <button type="button" class="btn btn-primary" id="race-btn">Run side-by-side race</button>
+            <span id="race-count-label" class="hint">6 guardrails</span>
+          </div>
+          <div class="race-grid">
+            <article class="card race-lane" id="race-decision">
+              <p class="kicker">Nemotron 3.5 Decision</p>
+              <h3>One forward pass</h3>
+              <div class="bar-track race-track"><div class="bar-fill" id="race-decision-fill"></div></div>
+              <p id="race-decision-status" class="hint">Ready.</p>
+              <div id="race-decision-chips" class="chips"></div>
+            </article>
+            <article class="card race-lane" id="race-llm">
+              <p class="kicker">Autoregressive judge</p>
+              <h3>Token by token</h3>
+              <div class="bar-track race-track"><div class="bar-fill race-fill-muted" id="race-llm-fill"></div></div>
+              <p id="race-llm-status" class="hint">Ready.</p>
+              <pre id="race-llm-text" class="race-text">Waiting to start.</pre>
+            </article>
+          </div>
+        </div>
       </div>
     </section>
 
     <section id="lab">
       <div class="wrap">
         <h2><span class="sec-num">02</span>Decision Lab</h2>
-        <p id="lab-lead">Five agent decisions. Change the input, the threshold, and accuracy versus throughput. In Simulated mode the answers are illustrations of the response shape, not model output. In a live mode the numbers stay blank until you run the scenario.</p>
-        <div class="grid-3">
-          <article class="card"><h3>choice</h3><p>A distribution over named tools or routes. The policy below uses confidence against your threshold, not the top probability alone.</p></article>
-          <article class="card"><h3>noul</h3><p>Yes/no. The number that matters is P(true). The bars show both labels from one forward pass.</p></article>
-          <article class="card"><h3>score</h3><p>An ordered rubric. The score is the expected level. The bars are the probability of each level.</p></article>
-        </div>
-        <div class="controls">
-          <label class="field">Scenario
-            <select id="scenario"></select>
-          </label>
-          <label class="field">Your policy threshold
-            <select id="threshold">
-              <option value="0.90">Strict: 0.90</option>
-              <option value="0.70" selected>Balanced: 0.70</option>
-              <option value="0.50">Loose: 0.50</option>
-            </select>
-          </label>
-        </div>
-        <p class="hint small">This number is yours. The model never sees it. At or above it, the rule acts. Under it, the rule blocks, reviews, or escalates, depending on the scenario. <code>demo.py</code> uses the fixed policy in <code>scenarios.json</code> instead of this selector.</p>
-        <label class="toggle"><input type="checkbox" id="twist"> <span id="twist-label">Change the input</span></label>
-        <div class="segmented" id="layout-switch" role="radiogroup" aria-label="Attention layout">
-          <button type="button" role="radio" data-layout="accuracy" aria-checked="true" tabindex="0">Accuracy mode</button>
-          <button type="button" role="radio" data-layout="throughput" aria-checked="false" tabindex="-1">Throughput mode</button>
-        </div>
-        <p id="layout-note" class="small muted"></p>
-        <h3>Input state</h3>
-        <pre id="state-view"></pre>
-        <div class="grid-2">
-          <article class="panel">
-            <div class="panel-head"><h3>Request</h3><span class="chip">POST /v1/systemone</span></div>
-            <pre><code id="request-code"></code></pre>
-          </article>
-          <article class="panel">
-            <div class="panel-head">
-              <h3>Response</h3>
-              <div class="panel-actions">
-                <span id="response-chip" class="chip chip-sim">Simulated</span>
-                <button type="button" class="btn btn-primary" id="run-btn" hidden>Run scenario</button>
-              </div>
+        <p id="lab-lead">Edit the state and the questions, then drag the threshold. Simulated mode recomputes an estimate as you type. NVIDIA Hosted and DGX Spark send this exact request when you run it.</p>
+        <div class="panel playground">
+          <div class="panel-head">
+            <h3>Presets</h3>
+            <div class="segmented" id="layout-switch" role="radiogroup" aria-label="Attention layout">
+              <button type="button" role="radio" data-layout="accuracy" aria-checked="true" tabindex="0">Accuracy</button>
+              <button type="button" role="radio" data-layout="throughput" aria-checked="false" tabindex="-1">Throughput</button>
             </div>
-            <pre><code id="response-code"></code></pre>
-          </article>
+          </div>
+          <div id="preset-pills" class="chips"></div>
+          <p id="layout-note" class="hint small"></p>
+          <h3>Input state</h3>
+          <textarea id="state-edit" class="state-edit" spellcheck="false" aria-label="Input state"></textarea>
+          <div id="twist-pills" class="chips"></div>
+          <div class="panel-head q-head">
+            <h3>Questions and criteria</h3>
+            <div class="panel-actions">
+              <button type="button" class="btn" id="add-noul">+ noul</button>
+              <button type="button" class="btn" id="add-score">+ score</button>
+              <button type="button" class="btn" id="add-choice">+ choice</button>
+            </div>
+          </div>
+          <div id="q-list"></div>
         </div>
-        <h3>Probabilities</h3>
-        <div id="prob-grid" class="prob-grid"></div>
-        <div id="verdict" class="verdict" aria-live="polite"></div>
-        <p class="hint">The action is the threshold rule in this page, applied to the probabilities above. Try strict 0.90 on “Pick a coding agent’s next tool”: confidence 0.84 is under 0.90, so the step goes to the frontier planner. Change the input and the top pick is less sure still.</p>
-        <div id="snippet-sim">
-          <p class="hint">Curl and Python follow the live backend. Choose NVIDIA Hosted or DGX Spark and they stay in step with that URL, model, and layout. Simulated mode does not send this request.</p>
+        <div class="panel result-panel">
+          <div class="slider-row">
+            <label class="field" for="threshold-slider">Policy threshold <strong id="threshold-readout">0.70</strong></label>
+            <input id="threshold-slider" type="range" min="0.50" max="0.99" step="0.01" value="0.70" aria-valuemin="0.50" aria-valuemax="0.99">
+            <div class="chips" id="threshold-snaps">
+              <button type="button" data-snap="0.50">0.50</button>
+              <button type="button" data-snap="0.70">0.70</button>
+              <button type="button" data-snap="0.90">0.90</button>
+              <button type="button" data-snap="0.95">0.95</button>
+            </div>
+          </div>
+          <p class="hint">The black line is your threshold. It is not sent to the model. Drag it and the verdict updates immediately. At or above the line the rule allows; under it the rule reviews or blocks.</p>
+          <div class="panel-head">
+            <h3>Probabilities</h3>
+            <div class="panel-actions">
+              <span id="response-chip" class="chip chip-sim">Simulated estimate</span>
+              <button type="button" class="btn btn-primary" id="run-btn">Run and log</button>
+            </div>
+          </div>
+          <p id="sim-note" class="hint">Simulated estimate. Connect NVIDIA Hosted or DGX Spark for real model probabilities.</p>
+          <div id="prob-grid" class="prob-grid"></div>
+          <div id="verdict" class="verdict" aria-live="polite"></div>
+          <div id="trace" class="trace"></div>
         </div>
-        <div id="snippet-live" hidden>
-          <p class="hint">These snippets call the endpoint directly from a terminal. The Run and Test buttons on this page go through <code>/api/systemone</code> when <code>python3 web_server.py</code> is serving the page, which avoids browser CORS. The key is read from <code>$NVIDIA_API_KEY</code> in the snippet, not pasted in.</p>
-          <div class="code-bar"><span>bash</span><button type="button" data-copy="curl-code">Copy curl</button></div>
-          <pre><code id="curl-code"></code></pre>
-          <div class="code-bar"><span>python</span><button type="button" data-copy="py-code">Copy Python</button></div>
-          <pre><code id="py-code"></code></pre>
+        <div class="panel">
+          <div class="tabs" id="payload-tabs" role="tablist">
+            <button type="button" data-tab="request" aria-selected="true">Request</button>
+            <button type="button" data-tab="response" aria-selected="false">Response</button>
+            <button type="button" data-tab="curl" aria-selected="false">curl</button>
+            <button type="button" data-tab="python" aria-selected="false">Python</button>
+            <button type="button" class="btn" id="copy-payload">Copy</button>
+          </div>
+          <pre><code id="payload-view"></code></pre>
         </div>
+      </div>
+    </section>
+    <section id="experiments">
+      <div class="wrap">
+        <h2><span class="sec-num">03</span>Experiment log</h2>
+        <p>Each run is kept in this tab. Open one to restore it, or pin two and compare how the probabilities and the verdict moved.</p>
+        <div id="experiment-list" class="log-list"></div>
+        <div id="compare-panel"></div>
       </div>
     </section>
     <section id="cost">
       <div class="wrap">
-        <h2><span class="sec-num">03</span>Decision model or frontier call</h2>
+        <h2><span class="sec-num">04</span>Decision model or frontier call</h2>
         <p>The measured numbers below are from NVIDIA’s blog, not from this repo. In a banking-assistant benchmark from Thoughtworks, the decision model ran all checks in 0.48 s per message. Nemotron 3.5 Lightning reasoning through the same checks took 14.2 s. The decision model also caught more hidden prompt injections (59 of 66 against the comparison) and every case of a customer typing sensitive data (72 of 72).</p>
         <div class="bar-row"><span class="bar-label">Nemotron 3.5 Decision</span><div class="bar-track"><div class="bar-fill" style="width:3.4%"></div></div><span class="bar-value">0.48 s per message</span></div>
         <div class="bar-row is-top"><span class="bar-label">Nemotron 3.5 Lightning, reasoning</span><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><span class="bar-value">14.2 s per message</span></div>
@@ -241,7 +285,7 @@
 
     <section id="bench">
       <div class="wrap">
-        <h2><span class="sec-num">04</span>Benchmarks</h2>
+        <h2><span class="sec-num">05</span>Benchmarks</h2>
         <p>These figures are from the model card. Leaderboard maintainers scored the NVFP4 checkpoint in throughput mode. This page does not re-measure them.</p>
         <div class="grid-2">
           <article class="card">
@@ -281,7 +325,7 @@
 
     <section id="quick">
       <div class="wrap">
-        <h2><span class="sec-num">05</span>Quickstart</h2>
+        <h2><span class="sec-num">06</span>Quickstart</h2>
         <div class="segmented" id="quick-switch" role="radiogroup" aria-label="Runtime">
           <button type="button" role="radio" data-quick="spark" aria-checked="true" tabindex="0">DGX Spark · vLLM</button>
           <button type="button" role="radio" data-quick="bf16" aria-checked="false" tabindex="-1">Hopper · BF16</button>
@@ -360,7 +404,7 @@ print(json.dumps(answers, indent=2))</code></pre>
 
     <section id="kit">
       <div class="wrap">
-        <h2><span class="sec-num">06</span>CLI kit in this repo</h2>
+        <h2><span class="sec-num">07</span>CLI kit in this repo</h2>
         <p><code>python3 demo.py --mock</code> runs with no GPU. The same five decisions are in <code>scenarios.json</code>, with one primary state each. This page adds a second input variant per scenario.</p>
         <ul class="kit">
           <li><code>demo.py</code> — posts each scenario to <code>/v1/systemone</code> and applies a policy. Standard library only. <code>--mock</code>, <code>--nvidia</code>, <code>--layout</code>, and <code>--show-request</code>.</li>
@@ -380,7 +424,7 @@ python3 demo.py --nvidia</code></pre>
 
     <section id="links">
       <div class="wrap">
-        <h2><span class="sec-num">07</span>Links</h2>
+        <h2><span class="sec-num">08</span>Links</h2>
         <div class="link-cards">
           <a href="https://developer.nvidia.com/blog/nvidia-nemotron-3-5-decision-brings-fast-accurate-decisions-to-ai-agents/"><span class="site">NVIDIA Technical Blog · 15 Dec 2026</span>NVIDIA Nemotron 3.5 Decision Brings Fast, Accurate Decisions to AI Agents</a>
           <a href="https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4"><span class="site">Hugging Face</span>NVIDIA-Nemotron-3.5-Decision-8B-NVFP4</a>
@@ -398,6 +442,6 @@ python3 demo.py --nvidia</code></pre>
     </div>
   </footer>
   <p id="copy-status" class="sr-only" aria-live="polite"></p>
-  <script src="/app.js?v=4"></script>
+  <script src="/app.js?v=5"></script>
 </body>
 </html>

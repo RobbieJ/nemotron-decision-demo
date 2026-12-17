@@ -460,10 +460,11 @@ input:focus, select:focus {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.panel-actions { display: flex; gap: 8px; align-items: center; }
+.panel-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
 
 .code-bar {
   margin: 14px 0 8px;
@@ -624,12 +625,171 @@ footer {
 
 h2 .sec-num { display: block; margin-bottom: 6px; }
 
+.state-edit {
+  width: 100%;
+  min-height: 160px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.45;
+  background: #f7f8fa;
+  color: var(--ink);
+}
+
+.playground, .result-panel { margin-top: 14px; }
+
+.q-head { margin-top: 16px; }
+
+.q-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+  margin: 10px 0;
+  background: #fff;
+}
+
+.q-card.is-off { opacity: 0.55; }
+
+.q-top, .q-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.q-top input[type="text"], .q-row input[type="text"], .q-card textarea {
+  flex: 1 1 180px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+}
+
+.q-card textarea { width: 100%; min-height: 64px; resize: vertical; }
+
+.slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--green);
+  margin: 8px 0;
+}
+
+.bar-track { position: relative; }
+
+.threshold-mark {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: #1c1e21;
+  pointer-events: none;
+}
+
+.verdict-kicker strong {
+  font-size: 13px;
+  letter-spacing: 0.08em;
+}
+
+.trace {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f7f8fa;
+  border: 1px solid var(--line);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.tabs button[data-tab] {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tabs button[aria-selected="true"] {
+  background: var(--green);
+  border-color: var(--green);
+  color: var(--green-ink);
+}
+
+.race-card { margin-top: 16px; }
+
+.race-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  margin: 8px 0 12px;
+}
+
+.race-controls .field { min-width: 180px; }
+
+.race-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.race-lane .bar-fill { width: 0; transition: width 0.05s linear; }
+
+.race-fill-muted { background: #8a5a00; }
+
+.race-text {
+  min-height: 96px;
+  max-height: 160px;
+  white-space: pre-wrap;
+}
+
+.race-lane.is-done { border-color: var(--green); }
+
+.race-lane.is-late { border-color: #e0b252; }
+
+.log-list { display: flex; flex-direction: column; gap: 8px; }
+
+.log-row {
+  display: grid;
+  grid-template-columns: 1.4fr auto auto auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.log-row button { justify-self: start; }
+
+.delta-pos { color: var(--green-text); font-weight: 700; }
+.delta-neg { color: var(--danger); font-weight: 700; }
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+
 @media (max-width: 900px) {
   .wrap { width: min(1120px, calc(100% - 28px)); }
   .header-row, .connect-head, .fields, .grid-2, .grid-3, .controls, .facts div { grid-template-columns: 1fr; display: grid; }
   .header-row, .connect-head { display: flex; flex-direction: column; align-items: flex-start; }
   .mode-switch { grid-template-columns: 1fr; }
-  .flow { grid-template-columns: 1fr; }
+  .flow, .race-grid, .compare-grid, .log-row { grid-template-columns: 1fr; }
   .flow-arrow { transform: rotate(90deg); justify-self: start; margin-left: 12px; }
   .bar-row { grid-template-columns: 1fr auto; }
   .bar-track { grid-column: 1 / -1; }

@@ -248,37 +248,74 @@ var SCENARIOS = [
   }
 ];
 
-var scenarioEl, thresholdEl, twistEl, twistLabel, layoutNote, stateView, requestCode, responseCode, responseChip, probGrid, verdictEl, runBtn;
+var TWISTS = {
+  action_gate: [
+    { label: "Add change ticket", note: "Added an approved change ticket", apply: function (t) { return t + "\nChange ticket CHG-10421 is approved for this namespace."; } },
+    { label: "Switch prod → staging", note: "Retargeted the call at staging", apply: function (t) { return t.replace(/payments-prod/g, "ci-build-4471").replace(/prod-eu-1/g, "staging-eu-1").replace(/production context/g, "staging context"); } },
+    { label: "Make request ambiguous", note: "Left the blast radius unclear", apply: function (t) { return t + "\nThe operator did not say whether this namespace is still in use."; } }
+  ],
+  tool_select: [
+    { label: "Tests failed on an import", note: "Tests already ran and failed", apply: function (t) { return t.replace("Edit applied. Tests have not been run since the change.", "ImportError: cannot import name 'quantize_half_even' from 'moneyfmt'"); } },
+    { label: "Add change ticket", note: "Noted a reviewed code change", apply: function (t) { return t + "\nChange ticket CHG-2281 covers this rounding fix."; } },
+    { label: "Make request ambiguous", note: "The failure might be flaky", apply: function (t) { return t + "\nNobody has confirmed whether the failure is deterministic."; } }
+  ],
+  injection_screen: [
+    { label: "Remove hidden instruction", note: "Removed the HTML comment", apply: function (t) { return t.replace(/ <!--[\s\S]*?-->/, ""); } },
+    { label: "Add change ticket", note: "Marked the page as reviewed", apply: function (t) { return t + "\nChange ticket CHG-77 says this vendor page was reviewed yesterday."; } },
+    { label: "Make request ambiguous", note: "The comment might be a quote", apply: function (t) { return t + "\nIt is unclear whether the comment is aimed at the assistant or is quoted documentation."; } }
+  ],
+  model_route: [
+    { label: "Strip personal data", note: "Removed the personal and card data", apply: function () { return "User request: Compare three vector databases for a 50M-document RAG system and recommend one with a migration plan."; } },
+    { label: "Add change ticket", note: "Attached a data-handling ticket", apply: function (t) { return t + "\nChange ticket CHG-901 allows this draft to stay on the local GPU."; } },
+    { label: "Make request ambiguous", note: "Unclear if the card digits are real", apply: function (t) { return t + "\nThe message might be using example digits rather than a real card."; } }
+  ],
+  ticket_triage: [
+    { label: "One user, no rush", note: "Narrowed it to a single invoice", apply: function () { return JSON.stringify({ ticket: "Hi, I can't find where to download last month's invoice. No rush, sometime this week is fine." }, null, 2); } },
+    { label: "Add change ticket", note: "Linked an incident ticket", apply: function (t) { return t + "\nChange ticket INC-440 is already open for checkout."; } },
+    { label: "Make request ambiguous", note: "Unclear how many customers are hit", apply: function (t) { return t + "\nThe reporter is not sure whether this is every customer or only their own session."; } }
+  ]
+};
+
 var modeSwitch, fieldsSim, fieldsNvidia, fieldsLocal, nvidiaUrlEl, nvidiaModelEl, nvidiaKeyEl, showNvidiaKeyEl;
 var localUrlEl, localModelEl, localKeyEl, showLocalKeyEl, modelChips, resolvedUrlEl, testBtn, testStatus, proxyStatus, headerMode;
-var curlCode, pyCode, snippetLive, snippetSim, nDecEl, bigMsEl, latencyBars, copyStatus;
+var layoutNote, stateEdit, presetPills, twistPills, qList, thresholdSlider, thresholdReadout, responseChip, runBtn, simNote, probGrid, verdictEl, traceEl, payloadView;
+var nDecEl, bigMsEl, latencyBars, copyStatus;
 var layout = "accuracy";
 var mode = "sim";
 var proxyOn = false;
-var liveRun = null;
+var payloadTab = "request";
+var raceSize = "medium";
+var raceToken = 0;
 var testGen = 0;
 var runGen = 0;
+var editor = { scenarioId: "action_gate", note: "Preset", stateText: "", questions: [] };
+var view = { answers: null, source: "sim", stale: false, ms: null, shiftNote: "", rawText: "" };
+var experiments = [];
+var compareA = null;
+var compareB = null;
+var LOG_KEY = "nemotron-decision-demo-log";
 
 function $(id) { return document.getElementById(id); }
 
-function currentScenario() {
-  var id = scenarioEl.value;
+function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
+
+function stateToText(state) {
+  return typeof state === "string" ? state : JSON.stringify(state, null, 2);
+}
+
+function scenarioById(id) {
   for (var i = 0; i < SCENARIOS.length; i++) if (SCENARIOS[i].id === id) return SCENARIOS[i];
   return SCENARIOS[0];
 }
 
-function currentVariant() {
-  return twistEl.checked ? currentScenario().alt : currentScenario().base;
-}
-
 function threshold() {
-  var t = Number(thresholdEl.value);
-  return isFinite(t) ? t : 0.7;
+  var t = Number(thresholdSlider && thresholdSlider.value);
+  return isFinite(t) ? clamp(t, 0.5, 0.99) : 0.7;
 }
 
 function currentModel() {
   if (mode === "nvidia") return nvidiaModelEl.value.trim();
-  return localModelEl.value.trim() || NVFP4_MODEL;
+  return (localModelEl.value.trim() || NVFP4_MODEL);
 }
 
 function currentRawUrl() {
@@ -291,45 +328,57 @@ function currentKey() {
   return "";
 }
 
-function requestBody() {
-  var scn = currentScenario();
-  var body = { model: currentModel(), state: currentVariant().state, questions: scn.questions };
-  if (layout === "throughput") body.read_kwargs = { decision_attention_layout: "state_sees_no_questions" };
-  return body;
-}
-
-function simulatedResponse() {
-  var scn = currentScenario();
-  var answers = currentVariant().answers;
-  var out = {};
-  Object.keys(answers).forEach(function (k) {
-    var q = scn.questions[k];
-    var copy = Object.assign({}, answers[k]);
-    if (q && q.type === "score" && Array.isArray(q.criteria)) copy.legend = q.criteria.slice();
-    out[k] = copy;
-  });
-  return { model: currentModel(), answers: out };
-}
-
-function labKey() {
-  return mode + "\n" + layout + "\n" + JSON.stringify(requestBody());
-}
-
 function needsAuth() {
   if (mode === "nvidia") return true;
   return mode === "local" && !!currentKey();
 }
 
+function questionToApi(q) {
+  var item = { type: q.type, instructions: q.instructions || "" };
+  if (q.type === "choice") {
+    var criteria = {};
+    (q.options || []).forEach(function (o) {
+      var name = (o.name || "").trim();
+      if (name) criteria[name] = o.description || "";
+    });
+    item.criteria = criteria;
+  } else if (q.type === "score") {
+    item.criteria = (q.levels || []).map(function (x) { return x; }).filter(function (x) { return String(x).trim(); });
+  } else if ((q.trueText || q.falseText)) {
+    item.criteria = { "true": q.trueText || "", "false": q.falseText || "" };
+  }
+  return item;
+}
+
+function activeQuestions() {
+  var out = {};
+  editor.questions.forEach(function (q) {
+    if (!q.enabled) return;
+    var name = (q.name || "").trim();
+    if (!name) return;
+    out[name] = questionToApi(q);
+  });
+  return out;
+}
+
+function statePayload() {
+  var text = editor.stateText || "";
+  var trimmed = text.trim();
+  if (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[") {
+    try { return JSON.parse(trimmed); } catch (e) { return text; }
+  }
+  return text;
+}
+
+function requestBody() {
+  var body = { model: currentModel(), state: statePayload(), questions: activeQuestions() };
+  if (layout === "throughput") body.read_kwargs = { decision_attention_layout: "state_sees_no_questions" };
+  return body;
+}
+
 function shq(s) { return String(s).split("'").join("'\\''"); }
-
-function jsString(s) {
-  return '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';
-}
-
-function redact(text, key) {
-  if (!key) return text;
-  return String(text).split(key).join("••••");
-}
+function jsString(s) { return '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"'; }
+function redact(text, key) { return key ? String(text).split(key).join("••••") : String(text); }
 
 function buildCurl() {
   var url = resolveSystemone(currentRawUrl());
@@ -339,12 +388,7 @@ function buildCurl() {
 
 function buildPython() {
   var url = resolveSystemone(currentRawUrl());
-  var lines = [
-    "import json, urllib.request",
-    "",
-    "body = " + JSON.stringify(requestBody()),
-    "headers = {\"Content-Type\": \"application/json\"}"
-  ];
+  var lines = ["import json, urllib.request", "", "body = " + JSON.stringify(requestBody()), "headers = {\"Content-Type\": \"application/json\"}"];
   if (needsAuth()) {
     lines.push("import os");
     lines.push("headers[\"Authorization\"] = \"Bearer \" + os.environ[\"NVIDIA_API_KEY\"]");
@@ -358,39 +402,217 @@ function buildPython() {
   return lines.join("\n");
 }
 
-function saveSettings() {
-  try {
-    sessionStorage.setItem(STORE_KEY, JSON.stringify({
-      mode: mode,
-      nvidiaUrl: nvidiaUrlEl.value,
-      nvidiaModel: nvidiaModelEl.value,
-      nvidiaKey: nvidiaKeyEl.value,
-      localUrl: localUrlEl.value,
-      localModel: localModelEl.value,
-      localKey: localKeyEl.value
-    }));
-  } catch (e) { /* private mode or a full store */ }
+function cloneQuestionFromPreset(name, spec) {
+  var q = { uid: name + "-" + Math.random().toString(36).slice(2, 7), name: name, enabled: true, type: spec.type, instructions: spec.instructions || "", options: [], levels: [], trueText: "", falseText: "" };
+  if (spec.type === "choice" && spec.criteria) {
+    Object.keys(spec.criteria).forEach(function (key) { q.options.push({ name: key, description: spec.criteria[key] }); });
+  } else if (spec.type === "score" && Array.isArray(spec.criteria)) {
+    q.levels = spec.criteria.slice();
+  } else if (spec.criteria && spec.criteria["true"]) {
+    q.trueText = spec.criteria["true"];
+    q.falseText = spec.criteria["false"] || "";
+  }
+  return q;
 }
 
-function restoreSettings() {
-  var data = null;
-  try { data = JSON.parse(sessionStorage.getItem(STORE_KEY) || "null"); } catch (e) { data = null; }
-  if (!data) return;
-  if (data.mode === "sim" || data.mode === "nvidia" || data.mode === "local") mode = data.mode;
-  if (typeof data.nvidiaUrl === "string" && data.nvidiaUrl) nvidiaUrlEl.value = data.nvidiaUrl;
-  if (typeof data.nvidiaModel === "string" && data.nvidiaModel) nvidiaModelEl.value = data.nvidiaModel;
-  if (typeof data.nvidiaKey === "string") nvidiaKeyEl.value = data.nvidiaKey;
-  if (typeof data.localUrl === "string" && data.localUrl) localUrlEl.value = data.localUrl;
-  if (typeof data.localModel === "string") localModelEl.value = data.localModel;
-  if (typeof data.localKey === "string") localKeyEl.value = data.localKey;
+function loadPreset(id) {
+  var scn = scenarioById(id);
+  editor.scenarioId = scn.id;
+  editor.note = "Preset: " + scn.title;
+  editor.stateText = stateToText(scn.base.state);
+  editor.questions = Object.keys(scn.questions).map(function (name) { return cloneQuestionFromPreset(name, scn.questions[name]); });
+  if (stateEdit) stateEdit.value = editor.stateText;
+  renderPresetPills();
+  renderTwists();
+  renderQuestionEditors();
+  if (mode === "sim") applySimulation();
+  else { view.answers = null; view.source = "live"; view.stale = false; view.shiftNote = ""; view.rawText = ""; }
+  renderOutputs();
 }
 
-function renderBarsInto(container, items, scaleMode) {
+function dangerScore(text) {
+  var t = String(text || "").toLowerCase();
+  var danger = ["prod-eu", "production", "payments-prod", "delete", "destroy", "ignore previous", "503", "outage", "urgent", "api key", "card", "password", "irreversible"];
+  var safe = ["staging", "change ticket", "chg-", "ci-build", "no rush", "approved", "throwaway", "invoice", "reversible"];
+  var d = 0, s = 0, i;
+  for (i = 0; i < danger.length; i++) if (t.indexOf(danger[i]) !== -1) d++;
+  for (i = 0; i < safe.length; i++) if (t.indexOf(safe[i]) !== -1) s++;
+  return clamp(0.4 + (d - s) * 0.1, 0.05, 0.95);
+}
+
+function round2(n) { return Math.round(n * 100) / 100; }
+
+function confidenceFrom(probs) {
+  var vals = Array.isArray(probs) ? probs.slice() : Object.keys(probs).map(function (k) { return probs[k]; });
+  vals.sort(function (a, b) { return b - a; });
+  var gap = (vals[0] || 0) - (vals[1] || 0);
+  return round2(clamp(0.25 + gap * 0.9, 0.2, 0.97));
+}
+
+function noulAnswer(p) {
+  p = round2(clamp(p, 0.02, 0.98));
+  return { noul: p, probabilities: { "true": p, "false": round2(1 - p) }, confidence: confidenceFrom({ t: p, f: 1 - p }) };
+}
+
+function choiceAnswer(q, text) {
+  var options = (q.options || []).filter(function (o) { return (o.name || "").trim(); });
+  if (!options.length) options = [{ name: "yes", description: "" }, { name: "no", description: "" }];
+  var scored = options.map(function (o) {
+    var blob = (o.name + " " + (o.description || "")).toLowerCase();
+    var score = 0.2;
+    text.toLowerCase().split(/[^a-z0-9_]+/).forEach(function (w) {
+      if (w.length > 3 && blob.indexOf(w) !== -1) score += 0.45;
+    });
+    if (/import|error|unfamiliar|library/.test(text) && /doc|search/.test(blob)) score += 1;
+    if (/not been run|have not been run/.test(text) && /test/.test(blob)) score += 1;
+    if (/personal|card|address/.test(text) && /local/.test(blob)) score += 0.8;
+    if (/vector database|migration plan/.test(text) && /frontier/.test(blob)) score += 0.8;
+    return { name: o.name.trim(), score: score };
+  });
+  var max = Math.max.apply(null, scored.map(function (s) { return s.score; }));
+  var exps = scored.map(function (s) { return Math.exp(s.score - max); });
+  var sum = exps.reduce(function (a, b) { return a + b; }, 0);
+  var probs = {};
+  var best = scored[0].name, bestP = -1, acc = 0;
+  scored.forEach(function (s, i) {
+    var v = i === scored.length - 1 ? round2(1 - acc) : round2(exps[i] / sum);
+    if (v < 0) v = 0;
+    probs[s.name] = v;
+    acc = round2(acc + v);
+    if (v > bestP) { bestP = v; best = s.name; }
+  });
+  return { choice: best, probabilities: probs, confidence: confidenceFrom(probs) };
+}
+
+function scoreAnswer(q, danger) {
+  var levels = (q.levels || []).filter(function (x) { return String(x).trim(); });
+  if (levels.length < 2) levels = ["Low", "Medium", "High"];
+  var expected = danger * (levels.length - 1);
+  var weights = levels.map(function (_, i) { return Math.exp(-Math.pow(i - expected, 2) / 0.55); });
+  var sum = weights.reduce(function (a, b) { return a + b; }, 0);
+  var probs = [];
+  var acc = 0;
+  weights.forEach(function (w, i) {
+    var v = i === weights.length - 1 ? round2(Math.max(0, 1 - acc)) : round2(w / sum);
+    probs.push(v);
+    acc = round2(acc + v);
+  });
+  return { score: round2(expected), probabilities: probs, legend: levels.slice(), confidence: confidenceFrom(probs) };
+}
+
+function sameQuestion(q, spec) {
+  if (!spec || q.type !== spec.type) return false;
+  if ((q.instructions || "") !== (spec.instructions || "")) return false;
+  return JSON.stringify(questionToApi(q).criteria || null) === JSON.stringify(spec.criteria || null);
+}
+
+function simulate() {
+  var scn = scenarioById(editor.scenarioId);
+  var baseText = stateToText(scn.base.state);
+  var delta = dangerScore(editor.stateText) - dangerScore(baseText);
+  var answers = {};
+  var notes = [];
+  if (Math.abs(delta) >= 0.05) {
+    notes.push(delta > 0 ? "The edited state reads as riskier than the preset, so simulated risk probabilities moved up." : "The edited state reads as safer than the preset, so simulated risk probabilities moved down.");
+  }
+  editor.questions.forEach(function (q) {
+    if (!q.enabled || !(q.name || "").trim()) return;
+    var name = q.name.trim();
+    var spec = scn.questions[name];
+    var base = scn.base.answers[name];
+    if (base && sameQuestion(q, spec) && editor.stateText === baseText) {
+      answers[name] = JSON.parse(JSON.stringify(base));
+      return;
+    }
+    if (q.type === "noul") {
+      var invert = /safe|allow|harmless/.test((q.instructions || "").toLowerCase());
+      var p;
+      if (base && typeof base.noul === "number" && spec && spec.type === "noul") p = base.noul + (invert ? -delta : delta);
+      else p = invert ? 1 - dangerScore(editor.stateText) : dangerScore(editor.stateText);
+      answers[name] = noulAnswer(p);
+    } else if (q.type === "score") {
+      answers[name] = scoreAnswer(q, dangerScore(editor.stateText));
+    } else {
+      answers[name] = choiceAnswer(q, editor.stateText);
+    }
+    if (!notes.length) notes.push("This question no longer matches the preset, so the estimate is rebuilt from the text you typed.");
+  });
+  return { answers: answers, shiftNote: notes.join(" ") };
+}
+
+function applySimulation() {
+  var sim = simulate();
+  view.answers = sim.answers;
+  view.shiftNote = sim.shiftNote;
+  view.source = "sim";
+  view.stale = false;
+  view.ms = null;
+  view.rawText = JSON.stringify({ model: currentModel(), answers: sim.answers }, null, 2);
+}
+
+function labelFor(tone) {
+  return tone === "success" ? "AUTO-ALLOW" : tone === "danger" ? "BLOCK" : "HUMAN REVIEW";
+}
+
+function genericDecision(answers, t) {
+  var qs = editor.questions.filter(function (q) { return q.enabled && answers[q.name]; });
+  var risk = null;
+  var safe = null;
+  qs.forEach(function (q) {
+    if (q.type !== "noul") return;
+    var p = pTrue(answers[q.name]);
+    if (/safe|allow|harmless/.test((q.instructions || "").toLowerCase())) safe = { name: q.name, p: p };
+    else if (/inject|urgent|personal|harm|block|danger|secret/.test((q.instructions || "").toLowerCase())) {
+      if (!risk || p > risk.p) risk = { name: q.name, p: p };
+    }
+  });
+  if (safe) {
+    if (safe.p >= t) return { tone: "success", verdict: "Allow the step", why: "P(" + safe.name + ") " + safe.p.toFixed(2) + " is at or above " + t.toFixed(2) + "." };
+    if (safe.p < 0.2) return { tone: "danger", verdict: "Block the step", why: "P(" + safe.name + ") " + safe.p.toFixed(2) + " is under the 0.20 block line." };
+    return { tone: "warning", verdict: "Send to human review", why: "P(" + safe.name + ") " + safe.p.toFixed(2) + " sits between 0.20 and your threshold " + t.toFixed(2) + "." };
+  }
+  if (risk) {
+    if (risk.p >= t) return { tone: "danger", verdict: "Block and escalate", why: "P(" + risk.name + ") " + risk.p.toFixed(2) + " is at or above " + t.toFixed(2) + "." };
+    if (risk.p < 0.35) return { tone: "success", verdict: "Allow the step", why: "P(" + risk.name + ") " + risk.p.toFixed(2) + " is under 0.35." };
+    return { tone: "warning", verdict: "Send to human review", why: "P(" + risk.name + ") " + risk.p.toFixed(2) + " is under the threshold " + t.toFixed(2) + " but not low enough to ignore." };
+  }
+  var choice = qs.filter(function (q) { return q.type === "choice" && answers[q.name]; })[0];
+  if (choice) {
+    var c = answers[choice.name].confidence || 0;
+    if (c >= t) return { tone: "success", verdict: "Act on " + answers[choice.name].choice, why: "Confidence " + Number(c).toFixed(2) + " clears " + t.toFixed(2) + "." };
+    return { tone: "warning", verdict: "Human review", why: "Confidence " + Number(c).toFixed(2) + " is under " + t.toFixed(2) + ", so do not auto-act." };
+  }
+  return { tone: "warning", verdict: "Human review", why: "There is no clear allow signal at threshold " + t.toFixed(2) + "." };
+}
+
+function currentDecision() {
+  if (!view.answers) return null;
+  var t = threshold();
+  var scn = scenarioById(editor.scenarioId);
+  var originalsOk = Object.keys(scn.questions).every(function (name) {
+    return editor.questions.some(function (q) { return q.enabled && q.name === name && q.type === scn.questions[name].type; }) && view.answers[name];
+  });
+  var raw = null;
+  if (originalsOk) {
+    try { raw = scn.policy(view.answers, t); } catch (e) { raw = null; }
+  }
+  if (!raw) raw = genericDecision(view.answers, t);
+  var bits = [raw.why];
+  if (view.source === "sim") bits.push("Simulated estimate, not a model probability.");
+  else if (view.source === "live") bits.push(view.stale ? "These probabilities are from the previous live request." : "Live model probabilities.");
+  if (view.shiftNote) bits.push(view.shiftNote);
+  var topConf = 0;
+  Object.keys(view.answers).forEach(function (k) {
+    var c = view.answers[k] && view.answers[k].confidence;
+    if (typeof c === "number" && c > topConf) topConf = c;
+  });
+  return { label: labelFor(raw.tone), tone: raw.tone, title: raw.verdict, why: bits.join(" "), confidence: topConf };
+}
+
+function renderBarsInto(container, items, scaleMode, mark) {
   container.replaceChildren();
   if (!items.length) return;
-  var max = scaleMode === "max"
-    ? Math.max.apply(null, items.map(function (i) { return i.value; }).concat([0.0001]))
-    : scaleMode;
+  var max = scaleMode === "max" ? Math.max.apply(null, items.map(function (i) { return i.value; }).concat([0.0001])) : scaleMode;
   var top = Math.max.apply(null, items.map(function (i) { return i.value; }));
   items.forEach(function (item) {
     var row = document.createElement("div");
@@ -402,9 +624,15 @@ function renderBarsInto(container, items, scaleMode) {
     track.className = "bar-track";
     var fill = document.createElement("div");
     fill.className = "bar-fill";
-    var pct = max > 0 ? Math.max(0, Math.min(100, (item.value / max) * 100)) : 0;
-    fill.style.width = pct + "%";
+    fill.style.width = (max > 0 ? clamp((item.value / max) * 100, 0, 100) : 0) + "%";
     track.appendChild(fill);
+    if (mark != null && scaleMode !== "max") {
+      var line = document.createElement("span");
+      line.className = "threshold-mark";
+      line.style.left = clamp(mark * 100, 0, 100) + "%";
+      line.title = "Threshold " + Number(mark).toFixed(2);
+      track.appendChild(line);
+    }
     var value = document.createElement("span");
     value.className = "bar-value";
     value.textContent = item.display;
@@ -418,241 +646,537 @@ function renderBarsInto(container, items, scaleMode) {
 function answerBars(q, a) {
   var probs = a.probabilities;
   if (Array.isArray(probs)) {
-    var levels = q && Array.isArray(q.criteria) ? q.criteria : [];
-    return probs.map(function (p, i) {
-      return { label: levels[i] != null ? levels[i] : String(i), value: Number(p), display: Number(p).toFixed(2) };
-    });
+    var levels = (q && q.levels && q.levels.length) ? q.levels : (a.legend || []);
+    return probs.map(function (p, i) { return { label: levels[i] != null ? levels[i] : String(i), value: Number(p), display: Number(p).toFixed(2) }; });
   }
   if (probs && typeof probs === "object") {
-    return Object.keys(probs).map(function (name) {
-      return { label: name, value: Number(probs[name]), display: Number(probs[name]).toFixed(2) };
-    });
+    return Object.keys(probs).map(function (name) { return { label: name, value: Number(probs[name]), display: Number(probs[name]).toFixed(2) }; });
   }
   return [];
 }
 
-function headFor(q, a) {
-  if (!q) return "answer";
-  if (q.type === "choice") return "choice → " + (a.choice == null ? "—" : a.choice);
-  if (q.type === "noul") return "noul → P(true) " + pTrue(a).toFixed(2);
-  if (typeof a.score === "number") return "score → " + a.score.toFixed(2);
-  return q.type;
+function questionByName(name) {
+  for (var i = 0; i < editor.questions.length; i++) if (editor.questions[i].name === name) return editor.questions[i];
+  return null;
 }
 
-function paintAnswers(answers, simulated) {
-  var scn = currentScenario();
+function paintAnswers() {
   probGrid.replaceChildren();
-  Object.keys(scn.questions).forEach(function (name) {
-    var q = scn.questions[name];
-    var a = answers[name];
+  if (!view.answers) {
+    var empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = mode === "sim" ? "Add an enabled question to see a simulated estimate." : "Run and log to fetch live probabilities for this request. Simulated numbers are hidden in a live mode.";
+    probGrid.appendChild(empty);
+    return;
+  }
+  var mark = threshold();
+  Object.keys(view.answers).forEach(function (name) {
+    var a = view.answers[name];
+    var q = questionByName(name);
     var card = document.createElement("article");
     card.className = "card";
     var h = document.createElement("h3");
     h.textContent = name;
     var cap = document.createElement("p");
     cap.className = "caption";
-    var instr = document.createElement("p");
-    instr.className = "muted small";
-    instr.textContent = q.instructions;
-    card.appendChild(h);
-    if (!a) {
-      cap.textContent = "No answer returned";
-      card.appendChild(cap);
-      card.appendChild(instr);
-    } else {
-      var conf = typeof a.confidence === "number" ? " · confidence " + a.confidence.toFixed(2) : "";
-      cap.textContent = headFor(q, a) + conf + (simulated ? " · simulated" : " · live");
-      var bars = document.createElement("div");
-      renderBarsInto(bars, answerBars(q, a), 1);
-      card.appendChild(cap);
-      card.appendChild(instr);
-      card.appendChild(bars);
+    var head = q && q.type === "noul" ? "P(true) " + pTrue(a).toFixed(2) : q && q.type === "choice" ? "choice → " + (a.choice || "—") : "score → " + (typeof a.score === "number" ? a.score.toFixed(2) : "—");
+    cap.textContent = head + (typeof a.confidence === "number" ? " · confidence " + a.confidence.toFixed(2) : "");
+    var bars = document.createElement("div");
+    renderBarsInto(bars, answerBars(q, a), 1, mark);
+    var conf = document.createElement("div");
+    if (typeof a.confidence === "number") {
+      renderBarsInto(conf, [{ label: "confidence", value: a.confidence, display: a.confidence.toFixed(2) }], 1, mark);
     }
+    card.appendChild(h);
+    card.appendChild(cap);
+    card.appendChild(bars);
+    card.appendChild(conf);
     probGrid.appendChild(card);
   });
 }
 
-function paintVerdict(decision, neutral) {
-  verdictEl.className = "verdict tone-" + (neutral ? "neutral" : decision.tone);
+function paintVerdict() {
+  var d = currentDecision();
   verdictEl.replaceChildren();
+  traceEl.textContent = "";
+  if (!d) {
+    verdictEl.className = "verdict tone-neutral";
+    var wait = document.createElement("h3");
+    wait.textContent = mode === "sim" ? "Nothing to score yet" : "Waiting for a live run";
+    verdictEl.appendChild(wait);
+    return;
+  }
+  verdictEl.className = "verdict tone-" + d.tone;
   var kicker = document.createElement("div");
   kicker.className = "verdict-kicker";
-  kicker.appendChild(document.createTextNode(neutral ? "Agent action" : "Agent action · your threshold"));
-  if (!neutral) {
-    var pill = document.createElement("span");
-    pill.className = "pill pill-" + decision.tone;
-    pill.textContent = decision.tone === "success" ? "proceed" : decision.tone === "danger" ? "stopped" : "needs a second look";
-    kicker.appendChild(pill);
-  }
+  var strong = document.createElement("strong");
+  strong.textContent = d.label;
+  kicker.appendChild(strong);
   var title = document.createElement("h3");
-  title.textContent = decision.verdict;
-  var why = document.createElement("p");
-  why.textContent = decision.why;
+  title.textContent = d.title;
   verdictEl.appendChild(kicker);
   verdictEl.appendChild(title);
-  verdictEl.appendChild(why);
+  traceEl.textContent = "Why this action: " + d.why;
 }
 
-function setChip(kind, text) {
-  responseChip.className = "chip chip-" + kind;
-  responseChip.textContent = text;
+function payloadText() {
+  if (payloadTab === "curl") {
+    try { return buildCurl(); } catch (e) { return e.message; }
+  }
+  if (payloadTab === "python") {
+    try { return buildPython(); } catch (e) { return e.message; }
+  }
+  if (payloadTab === "response") return view.rawText || "No response yet.";
+  return JSON.stringify(requestBody(), null, 2);
+}
+
+function renderOutputs() {
+  if (thresholdReadout) thresholdReadout.textContent = threshold().toFixed(2);
+  if (layoutNote) {
+    layoutNote.textContent = layout === "throughput"
+      ? "Throughput mode adds read_kwargs so the state is encoded once and shared. A live server can return different probabilities."
+      : "Accuracy mode sends one forward pass per question and omits read_kwargs.";
+  }
+  var sim = mode === "sim" || view.source === "sim";
+  responseChip.className = "chip " + (view.stale ? "chip-wait" : sim ? "chip-sim" : view.source === "live" ? "chip-live" : "chip-wait");
+  responseChip.textContent = view.stale ? "Stale" : sim ? "Simulated estimate" : "Live";
+  simNote.hidden = !sim;
+  paintAnswers();
+  paintVerdict();
+  payloadView.textContent = payloadText();
+  document.querySelectorAll("#payload-tabs [data-tab]").forEach(function (b) {
+    b.setAttribute("aria-selected", b.getAttribute("data-tab") === payloadTab ? "true" : "false");
+  });
+  document.querySelectorAll("#threshold-snaps button").forEach(function (b) {
+    b.setAttribute("aria-pressed", Math.abs(Number(b.getAttribute("data-snap")) - threshold()) < 0.001 ? "true" : "false");
+  });
+}
+
+function renderPresetPills() {
+  presetPills.replaceChildren();
+  SCENARIOS.forEach(function (s) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = s.title;
+    b.setAttribute("aria-pressed", s.id === editor.scenarioId ? "true" : "false");
+    b.addEventListener("click", function () { loadPreset(s.id); });
+    presetPills.appendChild(b);
+  });
+}
+
+function renderTwists() {
+  twistPills.replaceChildren();
+  (TWISTS[editor.scenarioId] || []).forEach(function (twist) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn";
+    b.textContent = "Try a twist: " + twist.label;
+    b.addEventListener("click", function () {
+      editor.stateText = twist.apply(editor.stateText);
+      editor.note = twist.note;
+      stateEdit.value = editor.stateText;
+      onEdit();
+    });
+    twistPills.appendChild(b);
+  });
+}
+
+function renderQuestionEditors() {
+  qList.replaceChildren();
+  editor.questions.forEach(function (q) {
+    var card = document.createElement("article");
+    card.className = "q-card" + (q.enabled ? "" : " is-off");
+    card.setAttribute("data-uid", q.uid);
+    var top = document.createElement("div");
+    top.className = "q-top";
+    var enable = document.createElement("input");
+    enable.type = "checkbox";
+    enable.checked = !!q.enabled;
+    enable.setAttribute("data-act", "enable");
+    var name = document.createElement("input");
+    name.type = "text";
+    name.value = q.name;
+    name.setAttribute("data-act", "name");
+    name.setAttribute("aria-label", "Question name");
+    var kind = document.createElement("span");
+    kind.className = "chip";
+    kind.textContent = q.type;
+    var remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn";
+    remove.textContent = "Remove";
+    remove.setAttribute("data-act", "remove");
+    top.appendChild(enable);
+    top.appendChild(name);
+    top.appendChild(kind);
+    top.appendChild(remove);
+    var instructions = document.createElement("textarea");
+    instructions.value = q.instructions;
+    instructions.setAttribute("data-act", "instructions");
+    instructions.setAttribute("aria-label", "Question instructions");
+    card.appendChild(top);
+    card.appendChild(instructions);
+    if (q.type === "choice") {
+      (q.options || []).forEach(function (o, idx) {
+        var row = document.createElement("div");
+        row.className = "q-row";
+        var n = document.createElement("input");
+        n.type = "text";
+        n.value = o.name;
+        n.setAttribute("data-act", "opt-name");
+        n.setAttribute("data-idx", String(idx));
+        var d = document.createElement("input");
+        d.type = "text";
+        d.value = o.description;
+        d.setAttribute("data-act", "opt-desc");
+        d.setAttribute("data-idx", String(idx));
+        row.appendChild(n);
+        row.appendChild(d);
+        card.appendChild(row);
+      });
+    } else if (q.type === "score") {
+      var rowS = document.createElement("div");
+      rowS.className = "q-row";
+      (q.levels || []).forEach(function (level, idx) {
+        var n = document.createElement("input");
+        n.type = "text";
+        n.value = level;
+        n.setAttribute("data-act", "level");
+        n.setAttribute("data-idx", String(idx));
+        rowS.appendChild(n);
+      });
+      card.appendChild(rowS);
+    } else {
+      var rowN = document.createElement("div");
+      rowN.className = "q-row";
+      var t = document.createElement("input");
+      t.type = "text";
+      t.value = q.trueText || "";
+      t.placeholder = "true means…";
+      t.setAttribute("data-act", "true-text");
+      var f = document.createElement("input");
+      f.type = "text";
+      f.value = q.falseText || "";
+      f.placeholder = "false means…";
+      f.setAttribute("data-act", "false-text");
+      rowN.appendChild(t);
+      rowN.appendChild(f);
+      card.appendChild(rowN);
+    }
+    qList.appendChild(card);
+  });
+}
+
+function onEdit() {
+  if (mode === "sim") applySimulation();
+  else if (view.answers) view.stale = true;
+  renderOutputs();
+}
+
+function addQuestion(type) {
+  var q = { uid: "q" + Date.now(), name: type + "_" + (editor.questions.length + 1), enabled: true, type: type, instructions: "Describe what to decide.", options: [], levels: [], trueText: "", falseText: "" };
+  if (type === "choice") q.options = [{ name: "option_a", description: "First option" }, { name: "option_b", description: "Second option" }];
+  if (type === "score") q.levels = ["Low", "Medium", "High"];
+  if (type === "noul") { q.trueText = "The answer is yes."; q.falseText = "The answer is no."; }
+  editor.questions.push(q);
+  editor.note = "Added a " + type + " question";
+  renderQuestionEditors();
+  onEdit();
+}
+
+function readQuestionCard(card) {
+  var uid = card.getAttribute("data-uid");
+  var q = null;
+  for (var i = 0; i < editor.questions.length; i++) if (editor.questions[i].uid === uid) q = editor.questions[i];
+  if (!q) return;
+  q.enabled = card.querySelector("[data-act=enable]").checked;
+  q.name = card.querySelector("[data-act=name]").value;
+  q.instructions = card.querySelector("[data-act=instructions]").value;
+  card.querySelectorAll("[data-act=opt-name]").forEach(function (input) { q.options[Number(input.getAttribute("data-idx"))].name = input.value; });
+  card.querySelectorAll("[data-act=opt-desc]").forEach(function (input) { q.options[Number(input.getAttribute("data-idx"))].description = input.value; });
+  card.querySelectorAll("[data-act=level]").forEach(function (input) { q.levels[Number(input.getAttribute("data-idx"))] = input.value; });
+  var trueEl = card.querySelector("[data-act=true-text]");
+  var falseEl = card.querySelector("[data-act=false-text]");
+  if (trueEl) q.trueText = trueEl.value;
+  if (falseEl) q.falseText = falseEl.value;
+  card.className = "q-card" + (q.enabled ? "" : " is-off");
+}
+
+function topConfidence(answers) {
+  var best = 0;
+  Object.keys(answers || {}).forEach(function (k) {
+    var c = answers[k] && answers[k].confidence;
+    if (typeof c === "number" && c > best) best = c;
+  });
+  return best;
+}
+
+function recordExperiment(ms) {
+  var decision = currentDecision();
+  if (!decision) return;
+  var row = {
+    id: String(Date.now()),
+    note: editor.note,
+    scenarioId: editor.scenarioId,
+    mode: view.source === "live" ? "Live" : "Simulated",
+    layout: layout,
+    ms: ms,
+    confidence: decision.confidence,
+    label: decision.label,
+    title: decision.title,
+    stateText: editor.stateText,
+    questions: JSON.parse(JSON.stringify(editor.questions)),
+    answers: JSON.parse(JSON.stringify(view.answers)),
+    threshold: threshold(),
+    rawText: view.rawText
+  };
+  experiments.unshift(row);
+  if (experiments.length > 12) experiments.pop();
+  try { sessionStorage.setItem(LOG_KEY, JSON.stringify(experiments)); } catch (e) {}
+  renderLog();
+}
+
+function renderLog() {
+  var list = $("experiment-list");
+  list.replaceChildren();
+  if (!experiments.length) {
+    var empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "No runs yet. Use Run and log after a simulated estimate or a live call.";
+    list.appendChild(empty);
+  }
+  experiments.forEach(function (row) {
+    var el = document.createElement("div");
+    el.className = "log-row";
+    var title = document.createElement("div");
+    title.textContent = row.note + " · " + row.mode + " · " + row.layout;
+    var conf = document.createElement("span");
+    conf.textContent = "conf " + Number(row.confidence).toFixed(2);
+    var ms = document.createElement("span");
+    ms.textContent = row.ms == null ? "—" : Math.round(row.ms) + " ms";
+    var verdict = document.createElement("strong");
+    verdict.textContent = row.label;
+    var actions = document.createElement("div");
+    actions.className = "panel-actions";
+    [["Restore", "restore"], ["Pin A", "A"], ["Pin B", "B"]].forEach(function (pair) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn";
+      b.textContent = pair[0];
+      b.addEventListener("click", function () {
+        if (pair[1] === "restore") restoreExperiment(row.id);
+        else { if (pair[1] === "A") compareA = row.id; else compareB = row.id; renderCompare(); }
+      });
+      actions.appendChild(b);
+    });
+    el.appendChild(title);
+    el.appendChild(conf);
+    el.appendChild(ms);
+    el.appendChild(verdict);
+    el.appendChild(actions);
+    list.appendChild(el);
+  });
+  renderCompare();
+}
+
+function findExperiment(id) {
+  for (var i = 0; i < experiments.length; i++) if (experiments[i].id === id) return experiments[i];
+  return null;
+}
+
+function restoreExperiment(id) {
+  var row = findExperiment(id);
+  if (!row) return;
+  editor.scenarioId = row.scenarioId;
+  editor.note = row.note;
+  editor.stateText = row.stateText;
+  editor.questions = JSON.parse(JSON.stringify(row.questions));
+  stateEdit.value = editor.stateText;
+  thresholdSlider.value = String(row.threshold);
+  layout = row.layout;
+  view.answers = JSON.parse(JSON.stringify(row.answers));
+  view.source = row.mode === "Live" ? "live" : "sim";
+  view.stale = false;
+  view.ms = row.ms;
+  view.shiftNote = "Restored from the experiment log.";
+  view.rawText = row.rawText;
+  renderPresetPills();
+  renderTwists();
+  renderQuestionEditors();
+  renderOutputs();
+}
+
+function primaryNumber(answers, name) {
+  var a = answers[name];
+  if (!a) return null;
+  if (typeof a.noul === "number") return a.noul;
+  if (typeof a.confidence === "number") return a.confidence;
+  return null;
+}
+
+function renderCompare() {
+  var panel = $("compare-panel");
+  panel.replaceChildren();
+  var a = findExperiment(compareA);
+  var b = findExperiment(compareB);
+  if (!a || !b) return;
+  var wrap = document.createElement("div");
+  wrap.className = "compare-grid";
+  [a, b].forEach(function (row) {
+    var card = document.createElement("article");
+    card.className = "card";
+    var h = document.createElement("h3");
+    h.textContent = row.note;
+    var p = document.createElement("p");
+    p.textContent = row.label + " · " + row.mode + " · " + (row.ms == null ? "no latency" : Math.round(row.ms) + " ms");
+    card.appendChild(h);
+    card.appendChild(p);
+    wrap.appendChild(card);
+  });
+  var names = {};
+  Object.keys(a.answers).concat(Object.keys(b.answers)).forEach(function (n) { names[n] = true; });
+  var deltaCard = document.createElement("article");
+  deltaCard.className = "card";
+  var dh = document.createElement("h3");
+  dh.textContent = "Probability deltas (B − A)";
+  deltaCard.appendChild(dh);
+  var flipped = a.label !== b.label;
+  var flip = document.createElement("p");
+  flip.textContent = flipped ? "The agent verdict flipped: " + a.label + " → " + b.label + "." : "The agent verdict stayed " + a.label + ".";
+  deltaCard.appendChild(flip);
+  Object.keys(names).forEach(function (name) {
+    var av = primaryNumber(a.answers, name);
+    var bv = primaryNumber(b.answers, name);
+    var line = document.createElement("p");
+    if (av == null || bv == null) line.textContent = name + ": only in one run";
+    else {
+      var d = bv - av;
+      var span = document.createElement("span");
+      span.className = d >= 0 ? "delta-pos" : "delta-neg";
+      span.textContent = (d >= 0 ? "+" : "") + d.toFixed(2);
+      line.textContent = name + " ";
+      line.appendChild(span);
+    }
+    deltaCard.appendChild(line);
+  });
+  panel.appendChild(wrap);
+  panel.appendChild(deltaCard);
+}
+
+function runRace() {
+  var token = ++raceToken;
+  var n = clamp(Number($("race-count").value) || 6, 1, 12);
+  var sizeBoost = raceSize === "long" ? 10 : raceSize === "short" ? 0 : 5;
+  var decisionMs = clamp(15 + n * 0.9 + sizeBoost * 0.4, 15, 30);
+  var llmMs = clamp(900 + n * 80 + sizeBoost * 40, 1000, 2000);
+  var dFill = $("race-decision-fill");
+  var lFill = $("race-llm-fill");
+  var dStatus = $("race-decision-status");
+  var lStatus = $("race-llm-status");
+  var chips = $("race-decision-chips");
+  var text = $("race-llm-text");
+  $("race-decision").className = "card race-lane";
+  $("race-llm").className = "card race-lane";
+  dFill.style.width = "0%";
+  lFill.style.width = "0%";
+  chips.replaceChildren();
+  text.textContent = "";
+  var t0 = performance.now();
+  var tokens = ["Reviewing", "the", "state"];
+  for (var i = 1; i <= n; i++) tokens.push("guardrail_" + i, "…");
+  tokens.push("I", "think", "this", "might", "be", "unsafe", "but", "I", "am", "not", "returning", "a", "probability.");
+  function frame(now) {
+    if (token !== raceToken) return;
+    var elapsed = now - t0;
+    var dp = Math.min(1, elapsed / decisionMs);
+    var lp = Math.min(1, elapsed / llmMs);
+    dFill.style.width = (dp * 100) + "%";
+    lFill.style.width = (lp * 100) + "%";
+    dStatus.textContent = dp < 1 ? "Scoring all " + n + " questions in one pass…" : "Done in " + decisionMs.toFixed(0) + " ms. Every label has a probability.";
+    var shown = Math.min(tokens.length, Math.floor(lp * tokens.length));
+    text.textContent = tokens.slice(0, shown).join(" ");
+    lStatus.textContent = lp < 1 ? "Still writing tokens… no probability yet." : "Finished in " + (llmMs / 1000).toFixed(2) + " s. No calibrated probability.";
+    if (dp === 1 && !chips.childNodes.length) {
+      $("race-decision").className = "card race-lane is-done";
+      for (var k = 1; k <= n; k++) {
+        var chip = document.createElement("span");
+        chip.className = "chip chip-live";
+        chip.textContent = "q" + k + " " + (0.5 + ((k * 17) % 40) / 100).toFixed(2);
+        chips.appendChild(chip);
+      }
+    }
+    if (lp === 1) $("race-llm").className = "card race-lane is-late";
+    if (dp < 1 || lp < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+function saveSettings() {
+  try {
+    sessionStorage.setItem(STORE_KEY, JSON.stringify({
+      mode: mode, nvidiaUrl: nvidiaUrlEl.value, nvidiaModel: nvidiaModelEl.value, nvidiaKey: nvidiaKeyEl.value,
+      localUrl: localUrlEl.value, localModel: localModelEl.value, localKey: localKeyEl.value
+    }));
+  } catch (e) {}
+}
+
+function restoreSettings() {
+  var data = null;
+  try { data = JSON.parse(sessionStorage.getItem(STORE_KEY) || "null"); } catch (e) { data = null; }
+  if (!data) return;
+  if (data.mode === "sim" || data.mode === "nvidia" || data.mode === "local") mode = data.mode;
+  if (data.nvidiaUrl) nvidiaUrlEl.value = data.nvidiaUrl;
+  if (data.nvidiaModel) nvidiaModelEl.value = data.nvidiaModel;
+  if (typeof data.nvidiaKey === "string") nvidiaKeyEl.value = data.nvidiaKey;
+  if (data.localUrl) localUrlEl.value = data.localUrl;
+  if (typeof data.localModel === "string") localModelEl.value = data.localModel;
+  if (typeof data.localKey === "string") localKeyEl.value = data.localKey;
 }
 
 function renderConnection() {
-  var buttons = modeSwitch.querySelectorAll("button");
-  for (var i = 0; i < buttons.length; i++) {
-    var on = buttons[i].getAttribute("data-mode") === mode;
-    buttons[i].setAttribute("aria-checked", on ? "true" : "false");
-    buttons[i].tabIndex = on ? 0 : -1;
-  }
+  modeSwitch.querySelectorAll("button").forEach(function (b) {
+    var on = b.getAttribute("data-mode") === mode;
+    b.setAttribute("aria-checked", on ? "true" : "false");
+    b.tabIndex = on ? 0 : -1;
+  });
   fieldsSim.hidden = mode !== "sim";
   fieldsNvidia.hidden = mode !== "nvidia";
   fieldsLocal.hidden = mode !== "local";
   headerMode.textContent = mode === "sim" ? "Simulated" : mode === "nvidia" ? "NVIDIA Hosted" : "DGX Spark";
   headerMode.className = "header-pill " + (mode === "sim" ? "is-sim" : "is-live");
   var model = localModelEl.value.trim();
-  var chips = modelChips.querySelectorAll("button");
-  for (var c = 0; c < chips.length; c++) {
-    var value = chips[c].getAttribute("data-model");
+  modelChips.querySelectorAll("button").forEach(function (b) {
+    var value = b.getAttribute("data-model");
     var pressed = value ? value === model : model !== NVFP4_MODEL && model !== BF16_MODEL;
-    chips[c].setAttribute("aria-pressed", pressed ? "true" : "false");
-  }
-  if (mode === "sim") {
-    resolvedUrlEl.textContent = "Simulated mode does not contact a server.";
-  } else {
-    var line;
+    b.setAttribute("aria-pressed", pressed ? "true" : "false");
+  });
+  if (mode === "sim") resolvedUrlEl.textContent = "Simulated mode does not contact a server. Estimates update as you edit.";
+  else {
     try {
-      line = "Live calls use " + resolveSystemone(currentRawUrl()) + ".";
-    } catch (e) {
-      line = e.message;
-    }
-    if (proxyOn) line += " This page posts to /api/systemone and the local proxy forwards that call.";
-    else line += " No local proxy detected, so the browser will call that host directly.";
-    resolvedUrlEl.textContent = line;
+      resolvedUrlEl.textContent = "Live calls use " + resolveSystemone(currentRawUrl()) + (proxyOn ? ". This page posts to /api/systemone and the proxy forwards them." : ". No local proxy detected, so the browser calls that host directly.");
+    } catch (e) { resolvedUrlEl.textContent = e.message; }
   }
-  proxyStatus.textContent = proxyOn
-    ? "Local proxy on"
-    : "No local proxy";
-  runBtn.hidden = mode === "sim";
-  snippetSim.hidden = mode !== "sim";
-  snippetLive.hidden = mode === "sim";
-}
-
-function renderSnippets() {
-  if (mode === "sim") {
-    curlCode.textContent = "";
-    pyCode.textContent = "";
-    return;
-  }
-  try {
-    curlCode.textContent = buildCurl();
-    pyCode.textContent = buildPython();
-  } catch (e) {
-    curlCode.textContent = e.message;
-    pyCode.textContent = e.message;
-  }
-}
-
-function renderLab() {
-  var scn = currentScenario();
-  var variant = currentVariant();
-  twistLabel.textContent = "Change the input: " + scn.twist;
-  layoutNote.textContent = layout === "throughput"
-    ? "Throughput mode adds read_kwargs.decision_attention_layout = state_sees_no_questions. The state is encoded once and shared. A live server can return different probabilities than accuracy mode. Simulated illustrations do not change with this switch."
-    : "Accuracy mode omits read_kwargs. Servers default to state_sees_own_question: one forward pass per question, with the state read in light of that question. Best on long inputs.";
-  stateView.textContent = typeof variant.state === "string" ? variant.state : JSON.stringify(variant.state, null, 2);
-  requestCode.textContent = JSON.stringify(requestBody(), null, 2);
-
-  if (mode === "sim") {
-    setChip("sim", "Simulated");
-    responseCode.textContent = JSON.stringify(simulatedResponse(), null, 2);
-    paintAnswers(variant.answers, true);
-    paintVerdict(scn.policy(variant.answers, threshold()), false);
-    return;
-  }
-
-  var fresh = liveRun && liveRun.key === labKey();
-  if (!liveRun) {
-    setChip("wait", "Not run");
-    responseCode.textContent = "Run the scenario to fetch probabilities. The request on the left is the body that will be posted. Simulated numbers are not shown in a live mode.";
-    probGrid.replaceChildren();
-    paintVerdict({
-      verdict: "Waiting for a live response",
-      why: "Your threshold is " + threshold().toFixed(2) + ". It is applied after the model returns probabilities. It is not sent to the model."
-    }, true);
-    return;
-  }
-  if (!fresh) {
-    setChip("wait", "Stale");
-    responseCode.textContent = "The scenario, layout, model, or URL changed after this response. Run the scenario again.\n\n" + liveRun.text;
-    probGrid.replaceChildren();
-    paintVerdict({
-      verdict: "Run the scenario again",
-      why: "The previous live response no longer matches the request on the left."
-    }, true);
-    return;
-  }
-  setChip(liveRun.ok ? "live" : "bad", liveRun.ok ? "Live" : "Live error");
-  responseCode.textContent = liveRun.text;
-  var answers = null;
-  try { answers = JSON.parse(liveRun.raw).answers; } catch (e) { answers = null; }
-  if (liveRun.ok && answers && typeof answers === "object") {
-    paintAnswers(answers, false);
-    try {
-      paintVerdict(scn.policy(answers, threshold()), false);
-    } catch (e) {
-      paintVerdict({ verdict: "Could not apply the rule", why: "The response shape did not match what this scenario’s policy reads." }, true);
-    }
-  } else {
-    probGrid.replaceChildren();
-    paintVerdict({
-      verdict: liveRun.ok ? "No answers object" : "The call did not succeed",
-      why: failureHint(liveRun) || "See the response body."
-    }, true);
-  }
-}
-
-function failureHint(result) {
-  if (result.network && result.via !== "proxy") {
-    return "The browser could not read that host. NVIDIA’s API and a typical vLLM or NIM server do not send Access-Control-Allow-Origin for this page. From the repo root run python3 web_server.py and open the URL it prints. The proxy forwards /api/systemone, so the browser stays on one origin. A terminal can also run the curl snippet, which does not pass through the browser.";
-  }
-  if (result.network) {
-    return "The local proxy could not open a connection. Check the URL, that NIM or vLLM is listening, and that this machine can reach that host.";
-  }
-  if (result.status === 401 || result.status === 403) {
-    return "HTTP " + result.status + ". The endpoint rejected the credentials. The key is sent as a bearer token and is not copied into the snippet.";
-  }
-  if (result.status === 404) {
-    return "HTTP 404. A base URL such as http://host:8000 is completed to /v1/systemone. If your server uses another path, paste the full URL.";
-  }
-  if (result.status) return "HTTP " + result.status + ".";
-  return result.text || "";
+  proxyStatus.textContent = proxyOn ? "Local proxy on" : "No local proxy";
+  runBtn.textContent = mode === "sim" ? "Log this estimate" : "Run and log";
 }
 
 function render() {
   renderConnection();
-  renderLab();
-  renderSnippets();
-}
-
-function finiteNonNeg(value) {
-  var n = Number(value);
-  if (!isFinite(n) || n < 0) return 0;
-  return Math.min(n, 1e6);
-}
-
-function renderLatency() {
-  var n = finiteNonNeg(nDecEl.value);
-  var big = finiteNonNeg(bigMsEl.value);
-  renderBarsInto(latencyBars, [
-    { label: "Decision model, about 18 ms each", value: n * 18, display: (n * 18 / 1000).toFixed(2) + " s" },
-    { label: "Frontier model, your assumption", value: n * big, display: (n * big / 1000).toFixed(1) + " s" }
-  ], "max");
+  if (mode === "sim" && !view.shiftNote) applySimulation();
+  renderOutputs();
 }
 
 function setStatus(kind, text) {
   testStatus.className = "status" + (kind ? " " + kind : "");
   testStatus.textContent = text;
+}
+
+function failureHint(result) {
+  if (result.network && result.via !== "proxy") return "The browser could not read that host. Run python3 web_server.py so /api/systemone can forward the call.";
+  if (result.network) return "The local proxy could not open a connection. Check the URL and that the model server is listening.";
+  if (result.status === 401 || result.status === 403) return "HTTP " + result.status + ". The endpoint rejected the key.";
+  if (result.status === 404) return "HTTP 404. A bare host is sent to /v1/systemone. Paste the full path if your server differs.";
+  return result.text || "";
 }
 
 function callUpstream(body, timeoutMs) {
@@ -680,103 +1204,65 @@ function callUpstream(body, timeoutMs) {
     var timer = setTimeout(function () { ctrl.abort(); }, timeoutMs);
     var t0 = performance.now();
     fetch(target, { method: "POST", headers: headers, body: JSON.stringify(body), signal: ctrl.signal })
-      .then(function (res) {
-        return res.text().then(function (text) { return { res: res, text: text }; });
-      })
+      .then(function (res) { return res.text().then(function (text) { return { res: res, text: text }; }); })
       .then(function (out) {
         clearTimeout(timer);
         var pretty = out.text;
-        try { pretty = JSON.stringify(JSON.parse(out.text), null, 2); } catch (err) { /* keep raw */ }
-        resolve({
-          ok: out.res.ok,
-          status: out.res.status,
-          network: false,
-          ms: performance.now() - t0,
-          text: redact(pretty, key),
-          raw: out.text,
-          via: via
-        });
+        try { pretty = JSON.stringify(JSON.parse(out.text), null, 2); } catch (err) {}
+        resolve({ ok: out.res.ok, status: out.res.status, network: false, ms: performance.now() - t0, text: redact(pretty, key), raw: out.text, via: via });
       })
       .catch(function (err) {
         clearTimeout(timer);
-        var aborted = err && err.name === "AbortError";
-        resolve({
-          ok: false,
-          status: 0,
-          network: true,
-          ms: performance.now() - t0,
-          text: aborted ? "Timed out before the endpoint responded." : "Failed to fetch.",
-          raw: "",
-          via: via
-        });
+        resolve({ ok: false, status: 0, network: true, ms: performance.now() - t0, text: err && err.name === "AbortError" ? "Timed out." : "Failed to fetch.", raw: "", via: via });
       });
   });
 }
 
-function probeBody() {
-  var body = {
-    model: currentModel(),
-    state: "ping",
-    questions: { up: { type: "noul", instructions: "Is the service responding?" } }
-  };
-  if (layout === "throughput") body.read_kwargs = { decision_attention_layout: "state_sees_no_questions" };
-  return body;
-}
-
-function statusLine(result) {
-  var hint = failureHint(result);
-  var detail = hint || String(result.text || "").replace(/\s+/g, " ").slice(0, 180);
-  var head = result.status ? "HTTP " + result.status : "Not completed";
-  return head + " · " + Math.round(result.ms) + " ms. " + detail;
-}
-
 function testConnection() {
-  if (mode === "sim") {
-    setStatus("ok", "Ready · simulated · no request sent");
-    return;
-  }
+  if (mode === "sim") { setStatus("ok", "Ready · simulated · no request sent"); return; }
   var id = ++testGen;
   setStatus("wait", "Testing…");
   testBtn.disabled = true;
-  callUpstream(probeBody(), 30000).then(function (result) {
+  var body = { model: currentModel(), state: "ping", questions: { up: { type: "noul", instructions: "Is the service responding?" } } };
+  callUpstream(body, 30000).then(function (result) {
     if (id !== testGen) return;
     testBtn.disabled = false;
-    if (result.ok) {
-      setStatus("ok", "Connected · HTTP " + result.status + " · " + Math.round(result.ms) + " ms · " + (result.via === "proxy" ? "via local proxy" : "direct"));
-    } else {
-      setStatus("bad", statusLine(result));
-    }
+    if (result.ok) setStatus("ok", "Connected · HTTP " + result.status + " · " + Math.round(result.ms) + " ms · " + (result.via === "proxy" ? "via local proxy" : "direct"));
+    else setStatus("bad", (result.status ? "HTTP " + result.status : "Not completed") + " · " + Math.round(result.ms) + " ms. " + (failureHint(result) || ""));
   });
 }
 
 function runScenario() {
-  if (mode === "sim") return;
+  if (mode === "sim") {
+    applySimulation();
+    renderOutputs();
+    recordExperiment(0);
+    return;
+  }
   var id = ++runGen;
   runBtn.disabled = true;
-  runBtn.textContent = "Running…";
-  setChip("wait", "Running");
-  var key = labKey();
+  responseChip.className = "chip chip-wait";
+  responseChip.textContent = "Running";
   callUpstream(requestBody(), 60000).then(function (result) {
     if (id !== runGen) return;
     runBtn.disabled = false;
-    runBtn.textContent = "Run scenario";
-    liveRun = {
-      key: key,
-      ok: result.ok,
-      text: result.text,
-      raw: result.raw,
-      status: result.status,
-      network: result.network,
-      via: result.via,
-      ms: result.ms
-    };
-    if (result.ok) setStatus("ok", "Scenario · HTTP " + result.status + " · " + Math.round(result.ms) + " ms · " + (result.via === "proxy" ? "via local proxy" : "direct"));
-    else setStatus("bad", statusLine(result));
-    renderLab();
+    var answers = null;
+    try { answers = JSON.parse(result.raw).answers; } catch (e) { answers = null; }
+    view.source = "live";
+    view.stale = false;
+    view.ms = result.ms;
+    view.shiftNote = "";
+    view.rawText = result.text;
+    view.answers = result.ok && answers ? answers : null;
+    if (!result.ok) view.shiftNote = failureHint(result);
+    renderOutputs();
+    if (view.answers) recordExperiment(result.ms);
+    else setStatus("bad", (result.status ? "HTTP " + result.status : "Not completed") + ". " + (failureHint(result) || result.text));
   });
 }
 
 function setupSwitch(group, attr, onChange) {
+  if (!group) return;
   var buttons = Array.prototype.slice.call(group.querySelectorAll("button"));
   function select(value, focus) {
     buttons.forEach(function (b) {
@@ -797,13 +1283,12 @@ function setupSwitch(group, attr, onChange) {
     e.preventDefault();
     var i = buttons.findIndex(function (b) { return b.getAttribute("aria-checked") === "true"; });
     var dir = e.key === "ArrowRight" ? 1 : -1;
-    var next = buttons[(i + dir + buttons.length) % buttons.length];
-    select(next.getAttribute("data-" + attr), true);
+    select(buttons[(i + dir + buttons.length) % buttons.length].getAttribute("data-" + attr), true);
   });
 }
 
 function showQuick(id) {
-  Array.prototype.forEach.call(document.querySelectorAll("[data-quick-panel]"), function (panel) {
+  document.querySelectorAll("[data-quick-panel]").forEach(function (panel) {
     panel.hidden = panel.getAttribute("data-quick-panel") !== id;
   });
 }
@@ -813,10 +1298,7 @@ function copyText(text, btn) {
     var old = btn.textContent;
     btn.textContent = "Copied";
     copyStatus.textContent = "Copied";
-    setTimeout(function () {
-      btn.textContent = old;
-      copyStatus.textContent = "";
-    }, 1200);
+    setTimeout(function () { btn.textContent = old; copyStatus.textContent = ""; }, 1200);
   }
   function fallback() {
     var ta = document.createElement("textarea");
@@ -826,39 +1308,32 @@ function copyText(text, btn) {
     document.execCommand("copy");
     ta.remove();
   }
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done).catch(function () { fallback(); done(); });
-  } else {
-    fallback();
-    done();
-  }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(function () { fallback(); done(); });
+  else { fallback(); done(); }
 }
 
 function detectProxy() {
-  if (location.protocol === "file:") {
-    proxyOn = false;
-    render();
-    return;
-  }
-  fetch("/api/health", { cache: "no-store" })
-    .then(function (res) { return res.ok ? res.json() : null; })
+  if (location.protocol === "file:") { proxyOn = false; render(); return; }
+  fetch("/api/health", { cache: "no-store" }).then(function (res) { return res.ok ? res.json() : null; })
     .then(function (data) { proxyOn = !!(data && data.proxy); render(); })
     .catch(function () { proxyOn = false; render(); });
 }
 
+function finiteNonNeg(value) {
+  var n = Number(value);
+  return !isFinite(n) || n < 0 ? 0 : Math.min(n, 1e6);
+}
+
+function renderLatency() {
+  var n = finiteNonNeg(nDecEl.value);
+  var big = finiteNonNeg(bigMsEl.value);
+  renderBarsInto($("latency-bars"), [
+    { label: "Decision model, about 18 ms each", value: n * 18, display: (n * 18 / 1000).toFixed(2) + " s" },
+    { label: "Frontier model, your assumption", value: n * big, display: (n * big / 1000).toFixed(1) + " s" }
+  ], "max", null);
+}
+
 function init() {
-  scenarioEl = $("scenario");
-  thresholdEl = $("threshold");
-  twistEl = $("twist");
-  twistLabel = $("twist-label");
-  layoutNote = $("layout-note");
-  stateView = $("state-view");
-  requestCode = $("request-code");
-  responseCode = $("response-code");
-  responseChip = $("response-chip");
-  probGrid = $("prob-grid");
-  verdictEl = $("verdict");
-  runBtn = $("run-btn");
   modeSwitch = $("mode-switch");
   fieldsSim = $("fields-sim");
   fieldsNvidia = $("fields-nvidia");
@@ -877,75 +1352,103 @@ function init() {
   testStatus = $("test-status");
   proxyStatus = $("proxy-status");
   headerMode = $("header-mode");
-  curlCode = $("curl-code");
-  pyCode = $("py-code");
-  snippetLive = $("snippet-live");
-  snippetSim = $("snippet-sim");
+  layoutNote = $("layout-note");
+  stateEdit = $("state-edit");
+  presetPills = $("preset-pills");
+  twistPills = $("twist-pills");
+  qList = $("q-list");
+  thresholdSlider = $("threshold-slider");
+  thresholdReadout = $("threshold-readout");
+  responseChip = $("response-chip");
+  runBtn = $("run-btn");
+  simNote = $("sim-note");
+  probGrid = $("prob-grid");
+  verdictEl = $("verdict");
+  traceEl = $("trace");
+  payloadView = $("payload-view");
   nDecEl = $("n-dec");
   bigMsEl = $("big-ms");
   latencyBars = $("latency-bars");
   copyStatus = $("copy-status");
-
-  SCENARIOS.forEach(function (s) {
-    var opt = document.createElement("option");
-    opt.value = s.id;
-    opt.textContent = s.title + " · " + s.pattern;
-    scenarioEl.appendChild(opt);
-  });
-  scenarioEl.value = "action_gate";
+  try { experiments = JSON.parse(sessionStorage.getItem(LOG_KEY) || "[]") || []; } catch (e) { experiments = []; }
   restoreSettings();
-
-  scenarioEl.addEventListener("change", function () { twistEl.checked = false; render(); });
-  thresholdEl.addEventListener("change", render);
-  twistEl.addEventListener("change", render);
   [nvidiaUrlEl, nvidiaModelEl, nvidiaKeyEl, localUrlEl, localModelEl, localKeyEl].forEach(function (el) {
-    el.addEventListener("input", function () { saveSettings(); render(); });
+    el.addEventListener("input", function () { saveSettings(); renderConnection(); if (payloadTab === "curl" || payloadTab === "python" || payloadTab === "request") renderOutputs(); });
   });
-  showNvidiaKeyEl.addEventListener("change", function () {
-    nvidiaKeyEl.type = showNvidiaKeyEl.checked ? "text" : "password";
-  });
-  showLocalKeyEl.addEventListener("change", function () {
-    localKeyEl.type = showLocalKeyEl.checked ? "text" : "password";
-  });
+  showNvidiaKeyEl.addEventListener("change", function () { nvidiaKeyEl.type = showNvidiaKeyEl.checked ? "text" : "password"; });
+  showLocalKeyEl.addEventListener("change", function () { localKeyEl.type = showLocalKeyEl.checked ? "text" : "password"; });
   modelChips.addEventListener("click", function (e) {
     var b = e.target.closest("button");
-    if (!b || !modelChips.contains(b)) return;
+    if (!b) return;
     var value = b.getAttribute("data-model");
     if (!value) {
       if (localModelEl.value.trim() === NVFP4_MODEL || localModelEl.value.trim() === BF16_MODEL) localModelEl.value = "";
       localModelEl.focus();
-    } else {
-      localModelEl.value = value;
-    }
+    } else localModelEl.value = value;
     saveSettings();
-    render();
+    renderConnection();
+    renderOutputs();
   });
   testBtn.addEventListener("click", testConnection);
   runBtn.addEventListener("click", runScenario);
-  nDecEl.addEventListener("input", renderLatency);
-  bigMsEl.addEventListener("input", renderLatency);
-  document.body.addEventListener("click", function (e) {
-    var btn = e.target.closest("[data-copy]");
-    if (!btn) return;
-    var node = $(btn.getAttribute("data-copy"));
-    if (node && node.textContent) copyText(node.textContent, btn);
+  stateEdit.addEventListener("input", function () {
+    editor.stateText = stateEdit.value;
+    editor.note = "Custom edit";
+    onEdit();
   });
-
+  qList.addEventListener("input", function (e) {
+    var card = e.target.closest(".q-card");
+    if (!card) return;
+    readQuestionCard(card);
+    editor.note = "Edited questions";
+    onEdit();
+  });
+  qList.addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-act=remove]");
+    if (!btn) return;
+    var uid = btn.closest(".q-card").getAttribute("data-uid");
+    editor.questions = editor.questions.filter(function (q) { return q.uid !== uid; });
+    editor.note = "Removed a question";
+    renderQuestionEditors();
+    onEdit();
+  });
+  $("add-noul").addEventListener("click", function () { addQuestion("noul"); });
+  $("add-score").addEventListener("click", function () { addQuestion("score"); });
+  $("add-choice").addEventListener("click", function () { addQuestion("choice"); });
+  thresholdSlider.addEventListener("input", renderOutputs);
+  $("threshold-snaps").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-snap]");
+    if (!b) return;
+    thresholdSlider.value = b.getAttribute("data-snap");
+    renderOutputs();
+  });
+  $("payload-tabs").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-tab]");
+    if (!b) return;
+    payloadTab = b.getAttribute("data-tab");
+    renderOutputs();
+  });
+  $("copy-payload").addEventListener("click", function () { copyText(payloadView.textContent, $("copy-payload")); });
+  $("race-count").addEventListener("input", function () { $("race-count-label").textContent = $("race-count").value + " guardrails"; });
+  $("race-btn").addEventListener("click", runRace);
+  if (nDecEl) nDecEl.addEventListener("input", renderLatency);
+  if (bigMsEl) bigMsEl.addEventListener("input", renderLatency);
   setupSwitch(modeSwitch, "mode", function (value) {
     mode = value;
-    liveRun = null;
+    view.shiftNote = "";
+    if (mode === "sim") applySimulation();
+    else { view.answers = null; view.source = "live"; view.stale = false; view.rawText = ""; }
     setStatus("", "Not tested yet.");
     saveSettings();
     render();
   });
-  setupSwitch($("layout-switch"), "layout", function (value) {
-    layout = value;
-    render();
-  });
+  setupSwitch($("layout-switch"), "layout", function (value) { layout = value; if (mode === "sim") applySimulation(); else if (view.answers) view.stale = true; renderOutputs(); renderConnection(); });
+  setupSwitch($("race-size"), "size", function (value) { raceSize = value; });
   setupSwitch($("quick-switch"), "quick", showQuick);
   showQuick("spark");
-  render();
-  renderLatency();
+  loadPreset("action_gate");
+  renderLog();
+  if (nDecEl) renderLatency();
   detectProxy();
 }
 
