@@ -1415,11 +1415,12 @@ function init() {
   $("add-noul").addEventListener("click", function () { addQuestion("noul"); });
   $("add-score").addEventListener("click", function () { addQuestion("score"); });
   $("add-choice").addEventListener("click", function () { addQuestion("choice"); });
-  thresholdSlider.addEventListener("input", renderOutputs);
+  thresholdSlider.addEventListener("input", function () { paintRange(thresholdSlider); renderOutputs(); });
   $("threshold-snaps").addEventListener("click", function (e) {
     var b = e.target.closest("[data-snap]");
     if (!b) return;
     thresholdSlider.value = b.getAttribute("data-snap");
+    paintRange(thresholdSlider);
     renderOutputs();
   });
   $("payload-tabs").addEventListener("click", function (e) {
@@ -1429,7 +1430,20 @@ function init() {
     renderOutputs();
   });
   $("copy-payload").addEventListener("click", function () { copyText(payloadView.textContent, $("copy-payload")); });
-  $("race-count").addEventListener("input", function () { $("race-count-label").textContent = $("race-count").value + " guardrails"; });
+  function paintRange(el) {
+  if (!el) return;
+  var min = Number(el.min);
+  var max = Number(el.max);
+  var val = Number(el.value);
+  var pct = max === min ? 0 : ((val - min) / (max - min)) * 100;
+  el.style.setProperty("--fill", pct + "%");
+}
+  paintRange($("race-count"));
+  paintRange(thresholdSlider);
+  $("race-count").addEventListener("input", function () {
+    $("race-count-label").textContent = $("race-count").value;
+    paintRange($("race-count"));
+  });
   $("race-btn").addEventListener("click", runRace);
   if (nDecEl) nDecEl.addEventListener("input", renderLatency);
   if (bigMsEl) bigMsEl.addEventListener("input", renderLatency);
